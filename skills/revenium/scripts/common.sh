@@ -1648,8 +1648,10 @@ warn_if_org_looks_like_agent() {
 # Claude rows on any route ship the stored input. Gemini rows also ship the
 # stored input on purpose: a bare Gemini name can resolve to a price row that
 # already bills the read beside the input, and that pricing question is open.
-# The provider alone is enough because an Azure deployment name hides the
-# model. A model name matches only on a family token at the start of its
+# An OpenAI fine-tune (`ft:...`) keeps its openai label but ships the stored
+# input under every provider: Revenium finds no price row for a full fine-tune
+# id, so it keeps the read beside the input. The provider alone is enough
+# because an Azure deployment name hides the model. A model name matches only on a family token at the start of its
 # family name. The provider guesses in hermes-report.sh and api-event-report.sh
 # use the same name cleaning and token list, so a guessed `openai` or `xai`
 # always agrees with the name test and both send paths ship the same input.
@@ -1660,7 +1662,7 @@ input_includes_cache_read() {
   model="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
   provider="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
   case "${model}" in
-    *claude*|*anthropic*|*gemini*) return 1 ;;
+    *claude*|*anthropic*|*gemini*|ft:*|*/ft:*) return 1 ;;
   esac
   case "${provider}" in
     openai|azure*|xai|groq) return 0 ;;
