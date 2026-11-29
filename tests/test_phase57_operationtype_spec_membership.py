@@ -839,12 +839,16 @@ class SoleOtherEmitterTests(unittest.TestCase):
         # and provider in locals so the input can be derived from them (+3,
         # above the aux site): 2382->2385, 5973->5976, 6337->6340.
         # api-event-report.sh (2248) does not move. Pure shift.
+        # Shared family-name provider guess (2026-11-28): _infer_provider's
+        # heredoc gains one family helper (+11, above the aux site):
+        # 2385->2396, 5976->5987, 6340->6351. api-event-report.sh gains the
+        # same helper in both its heredocs: 2248->2274. Pure shift.
         found_locations = {(f, l) for f, l, _v in found}
         expected_locations = {
-            ('hermes-report.sh', 2385),
-            ('hermes-report.sh', 5976),
-            ('hermes-report.sh', 6340),
-            ('api-event-report.sh', 2248),
+            ('hermes-report.sh', 2396),
+            ('hermes-report.sh', 5987),
+            ('hermes-report.sh', 6351),
+            ('api-event-report.sh', 2274),
         }
         self.assertEqual(
             found_locations, expected_locations,

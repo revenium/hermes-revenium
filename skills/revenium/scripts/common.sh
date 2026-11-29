@@ -1649,9 +1649,12 @@ warn_if_org_looks_like_agent() {
 # stored input on purpose: a bare Gemini name can resolve to a price row that
 # already bills the read beside the input, and that pricing question is open.
 # The provider alone is enough because an Azure deployment name hides the
-# model. A model name matches only on a family token at its start or right
-# after a `/`. Callers that guess the provider as `openai` from a loose name
-# match still get the read added through the provider rule.
+# model. A model name matches only on a family token at the start of its
+# family name. The provider guesses in hermes-report.sh and api-event-report.sh
+# use the same name cleaning and token list, so a guessed `openai` or `xai`
+# always agrees with the name test and both send paths ship the same input.
+# tests/fixtures/cache-read-cases.tsv is shared with the sibling Revenium
+# sender repository.
 input_includes_cache_read() {
   local model provider
   model="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
@@ -1662,11 +1665,23 @@ input_includes_cache_read() {
   case "${provider}" in
     openai|azure*|xai|groq) return 0 ;;
   esac
-  case "${model}" in
-    gpt-*|*/gpt-*|chatgpt-*|*/chatgpt-*|o1-*|*/o1-*|o3-*|*/o3-*|o4-*|*/o4-*|grok-*|*/grok-*)
-      return 0 ;;
+  case "$(model_family_name "${model}")" in
+    gpt-*|chatgpt-*|o1|o1-*|o3|o3-*|o4|o4-*|grok-*) return 0 ;;
   esac
   return 1
+}
+
+# The model name lower-cased, without a `vendor/` route or the `vendor.`
+# prefixes hermes-report.sh's _clean_model_name strips, so a family token can
+# only match at the start of the real model name.
+model_family_name() {
+  local name prefix
+  name="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  name="${name##*/}"
+  for prefix in global. anthropic. openai. google. x-ai.; do
+    name="${name#"${prefix}"}"
+  done
+  printf '%s\n' "${name}"
 }
 
 # Usage: reported_input_tokens <model> <provider> <input> <cache_read>

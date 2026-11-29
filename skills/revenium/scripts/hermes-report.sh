@@ -902,10 +902,10 @@ PY
 # 'auto': a billing_provider of literal "auto" (common on auxiliary rows
 # paired with a real base URL, per docs/internal/auxiliary-usage-sizing.md)
 # now falls through to model-name inference exactly as an empty/'none'/
-# 'unknown' value already did. Because this function is the ONE inference
-# path both the main loop (:2429) and the auxiliary pass (:1100) call, the
-# fix applies to both emit paths from this single edit -- there is no second
-# copy to keep in step. --model-source is UNCHANGED by this: it ships the
+# 'unknown' value already did. The main loop and the auxiliary pass both call
+# this function. api-event-report.sh carries its own copy for the api-event
+# path and the shadow readout; the family-name test below must match it and
+# common.sh's input_includes_cache_read. --model-source is UNCHANGED by this: it ships the
 # raw billing_provider column verbatim on both paths, so an `auto` row now
 # carries `--provider anthropic` and `--model-source auto` simultaneously
 # (deliberate asymmetry: --provider is the resolved analytics/guardrail
@@ -916,6 +916,21 @@ _infer_provider() {
 import os
 model = os.environ.get('MODEL', '').lower()
 billing = os.environ.get('BILLING', '').lower()
+
+
+def family_provider(model_lc):
+    # Same name cleaning and token list as common.sh input_includes_cache_read.
+    name = model_lc.rsplit('/', 1)[-1]
+    for prefix in ('global.', 'anthropic.', 'openai.', 'google.', 'x-ai.'):
+        if name.startswith(prefix):
+            name = name[len(prefix):]
+    if name.startswith('grok-'):
+        return 'xai'
+    if name in ('o1', 'o3', 'o4') or name.startswith(('gpt-', 'chatgpt-', 'o1-', 'o3-', 'o4-')):
+        return 'openai'
+    return None
+
+
 # REVENIUM_MODEL_ALIASES (see _clean_model_name): an aliased model's provider
 # is the target's provider/ prefix, else inferred from the target's name; the
 # billing column names the gateway, not the provider, so it is ignored.
@@ -936,12 +951,10 @@ if billing and billing not in ('', 'none', 'unknown', 'auto'):
     if billing == 'openrouter' or 'litellm' in billing:
         if 'claude' in model or 'anthropic' in model:
             print('anthropic')
-        elif 'gpt' in model or 'o1' in model or 'o3' in model:
-            print('openai')
+        elif family_provider(model):
+            print(family_provider(model))
         elif 'gemini' in model:
             print('google')
-        elif 'grok' in model or 'x-ai' in model:
-            print('xai')
         elif 'deepseek' in model:
             print('deepseek')
         else:
@@ -956,12 +969,10 @@ if billing and billing not in ('', 'none', 'unknown', 'auto'):
 else:
     if 'claude' in model or 'anthropic' in model:
         print('anthropic')
-    elif 'gpt' in model or 'o1-' in model or 'o3-' in model:
-        print('openai')
+    elif family_provider(model):
+        print(family_provider(model))
     elif 'gemini' in model:
         print('google')
-    elif 'grok' in model or 'x-ai' in model:
-        print('xai')
     elif 'deepseek' in model:
         print('deepseek')
     elif 'llama' in model or 'mistral' in model:
