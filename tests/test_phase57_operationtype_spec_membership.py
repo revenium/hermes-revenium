@@ -843,12 +843,16 @@ class SoleOtherEmitterTests(unittest.TestCase):
         # heredoc gains one family helper (+11, above the aux site):
         # 2385->2396, 5976->5987, 6340->6351. api-event-report.sh gains the
         # same helper in both its heredocs: 2248->2274. Pure shift.
+        # OpenAI fine-tune prefix (2026-11-29): the family helper sets a
+        # leading `ft:` aside (+2 above the aux site): 2396->2398,
+        # 5987->5989, 6351->6353; api-event-report.sh's two copies:
+        # 2274->2278. Pure shift.
         found_locations = {(f, l) for f, l, _v in found}
         expected_locations = {
-            ('hermes-report.sh', 2396),
-            ('hermes-report.sh', 5987),
-            ('hermes-report.sh', 6351),
-            ('api-event-report.sh', 2274),
+            ('hermes-report.sh', 2398),
+            ('hermes-report.sh', 5989),
+            ('hermes-report.sh', 6353),
+            ('api-event-report.sh', 2278),
         }
         self.assertEqual(
             found_locations, expected_locations,

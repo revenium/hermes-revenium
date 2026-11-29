@@ -18,8 +18,9 @@ this repository.
   reporter. Any other model served through an Azure, OpenAI, xAI or Groq provider gets the
   read added too, since an Azure deployment name hides the model. Elsewhere the check
   matches a GPT, o-series or Grok family token only at the start of the model name, in any
-  letter case, after a `vendor/` route or a Bedrock-style `vendor.` prefix is set aside.
-  Both send paths use that same check, so the same call ships the same input from either.
+  letter case, after a `vendor/` route, an OpenAI `ft:` fine-tune prefix or a Bedrock-style
+  `vendor.` prefix is set aside. Both send paths use that same check, so the same call ships
+  the same input from either.
   An empty input is sent as it was. Claude rows on any route are unchanged. Gemini rows are
   also unchanged for now, until Revenium settles how bare Gemini model names are priced.
 - A model whose name only contains "gpt", "o1" or "o3", such as `llama-3-70b-gptq`, is no

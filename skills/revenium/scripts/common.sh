@@ -1671,13 +1671,15 @@ input_includes_cache_read() {
   return 1
 }
 
-# The model name lower-cased, without a `vendor/` route or the `vendor.`
-# prefixes hermes-report.sh's _clean_model_name strips, so a family token can
-# only match at the start of the real model name.
+# The model name lower-cased, without a `vendor/` route, an OpenAI `ft:`
+# fine-tune prefix or the `vendor.` prefixes hermes-report.sh's
+# _clean_model_name strips, so a family token can only match at the start of
+# the real model name.
 model_family_name() {
   local name prefix
   name="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
   name="${name##*/}"
+  name="${name#ft:}"
   for prefix in global. anthropic. openai. google. x-ai.; do
     name="${name#"${prefix}"}"
   done

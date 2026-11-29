@@ -539,6 +539,8 @@ def _infer_provider(model_lc):
 def _family_provider(model_lc):
     # Same name cleaning and token list as common.sh input_includes_cache_read.
     name = model_lc.rsplit('/', 1)[-1]
+    if name.startswith('ft:'):
+        name = name[len('ft:'):]
     for prefix in ('global.', 'anthropic.', 'openai.', 'google.', 'x-ai.'):
         if name.startswith(prefix):
             name = name[len(prefix):]
@@ -1604,6 +1606,8 @@ def _family_provider(model_lc):
     # and hermes-report.sh's _infer_provider, so a guessed openai or xai row
     # gets the same input on both send paths.
     name = model_lc.rsplit("/", 1)[-1]
+    if name.startswith("ft:"):
+        name = name[len("ft:"):]
     for prefix in ("global.", "anthropic.", "openai.", "google.", "x-ai."):
         if name.startswith(prefix):
             name = name[len(prefix):]

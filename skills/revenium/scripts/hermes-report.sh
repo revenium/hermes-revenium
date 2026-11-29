@@ -921,6 +921,8 @@ billing = os.environ.get('BILLING', '').lower()
 def family_provider(model_lc):
     # Same name cleaning and token list as common.sh input_includes_cache_read.
     name = model_lc.rsplit('/', 1)[-1]
+    if name.startswith('ft:'):
+        name = name[len('ft:'):]
     for prefix in ('global.', 'anthropic.', 'openai.', 'google.', 'x-ai.'):
         if name.startswith(prefix):
             name = name[len(prefix):]
