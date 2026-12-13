@@ -835,12 +835,24 @@ class SoleOtherEmitterTests(unittest.TestCase):
         # site) and the zero-marker branch derives the session state (+4):
         # the aux site moves 2359->2382, per-marker 5950->5973, markerless
         # 6310->6337. api-event-report.sh (2248) does not move. Pure shift.
+        # Input with the cache read (2026-11-27): the aux emit names its model
+        # and provider in locals so the input can be derived from them (+3,
+        # above the aux site): 2382->2385, 5973->5976, 6337->6340.
+        # api-event-report.sh (2248) does not move. Pure shift.
+        # Shared family-name provider guess (2026-11-28): _infer_provider's
+        # heredoc gains one family helper (+11, above the aux site):
+        # 2385->2396, 5976->5987, 6340->6351. api-event-report.sh gains the
+        # same helper in both its heredocs: 2248->2274. Pure shift.
+        # OpenAI fine-tune prefix (2026-11-29): the family helper sets a
+        # leading `ft:` aside (+2 above the aux site): 2396->2398,
+        # 5987->5989, 6351->6353; api-event-report.sh's two copies:
+        # 2274->2278. Pure shift.
         found_locations = {(f, l) for f, l, _v in found}
         expected_locations = {
-            ('hermes-report.sh', 2382),
-            ('hermes-report.sh', 5973),
-            ('hermes-report.sh', 6337),
-            ('api-event-report.sh', 2248),
+            ('hermes-report.sh', 2398),
+            ('hermes-report.sh', 5989),
+            ('hermes-report.sh', 6353),
+            ('api-event-report.sh', 2278),
         }
         self.assertEqual(
             found_locations, expected_locations,

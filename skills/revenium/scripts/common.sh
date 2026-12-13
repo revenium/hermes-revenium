@@ -1640,3 +1640,61 @@ warn_if_org_looks_like_agent() {
   fi
   return 0
 }
+
+# Hermes stores input with the cache read taken out for every provider except
+# Anthropic (hermes-agent normalize_usage). Revenium takes the read out of the
+# input itself on OpenAI-family models (OpenAI, Azure OpenAI, xAI, Groq), so
+# those rows ship the provider's own prompt count, which includes the read.
+# Claude rows on any route ship the stored input. Gemini rows also ship the
+# stored input on purpose: a bare Gemini name can resolve to a price row that
+# already bills the read beside the input, and that pricing question is open.
+# An OpenAI fine-tune (`ft:...`) keeps its openai label but ships the stored
+# input under every provider: Revenium finds no price row for a full fine-tune
+# id, so it keeps the read beside the input. The provider alone is enough
+# because an Azure deployment name hides the model. A model name matches only on a family token at the start of its
+# family name. The provider guesses in hermes-report.sh and api-event-report.sh
+# use the same name cleaning and token list, so a guessed `openai` or `xai`
+# always agrees with the name test and both send paths ship the same input.
+# tests/fixtures/cache-read-cases.tsv is shared with the sibling Revenium
+# sender repository.
+input_includes_cache_read() {
+  local model provider
+  model="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  provider="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
+  case "${model}" in
+    *claude*|*anthropic*|*gemini*|ft:*|*/ft:*) return 1 ;;
+  esac
+  case "${provider}" in
+    openai|azure*|xai|groq) return 0 ;;
+  esac
+  case "$(model_family_name "${model}")" in
+    gpt-*|chatgpt-*|o1|o1-*|o3|o3-*|o4|o4-*|grok-*) return 0 ;;
+  esac
+  return 1
+}
+
+# The model name lower-cased, without a `vendor/` route, an OpenAI `ft:`
+# fine-tune prefix or the `vendor.` prefixes hermes-report.sh's
+# _clean_model_name strips, so a family token can only match at the start of
+# the real model name.
+model_family_name() {
+  local name prefix
+  name="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  name="${name##*/}"
+  name="${name#ft:}"
+  for prefix in global. anthropic. openai. google. x-ai.; do
+    name="${name#"${prefix}"}"
+  done
+  printf '%s\n' "${name}"
+}
+
+# Usage: reported_input_tokens <model> <provider> <input> <cache_read>
+reported_input_tokens() {
+  local input="$3" cache_read="${4:-0}"
+  if [[ "${input}" =~ ^[0-9]+$ && "${cache_read}" =~ ^[0-9]+$ ]] \
+    && input_includes_cache_read "$1" "$2"; then
+    printf '%s\n' "$(( 10#${input} + 10#${cache_read} ))"
+  else
+    printf '%s\n' "${input}"
+  fi
+}

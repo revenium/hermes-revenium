@@ -524,12 +524,11 @@ def _infer_provider(model_lc):
     # comparison, so the two must use identical logic on the LEGACY side too.
     if 'claude' in model_lc or 'anthropic' in model_lc:
         return 'anthropic'
-    if 'gpt' in model_lc or 'o1' in model_lc or 'o3' in model_lc:
-        return 'openai'
+    family = _family_provider(model_lc)
+    if family:
+        return family
     if 'gemini' in model_lc:
         return 'google'
-    if 'grok' in model_lc or 'x-ai' in model_lc:
-        return 'xai'
     if 'deepseek' in model_lc:
         return 'deepseek'
     if 'llama' in model_lc or 'mistral' in model_lc:
@@ -537,12 +536,27 @@ def _infer_provider(model_lc):
     return 'unknown'
 
 
+def _family_provider(model_lc):
+    # Same name cleaning and token list as common.sh input_includes_cache_read.
+    name = model_lc.rsplit('/', 1)[-1]
+    if name.startswith('ft:'):
+        name = name[len('ft:'):]
+    for prefix in ('global.', 'anthropic.', 'openai.', 'google.', 'x-ai.'):
+        if name.startswith(prefix):
+            name = name[len(prefix):]
+    if name.startswith('grok-'):
+        return 'xai'
+    if name in ('o1', 'o3', 'o4') or name.startswith(('gpt-', 'chatgpt-', 'o1-', 'o3-', 'o4-')):
+        return 'openai'
+    return None
+
+
 def _legacy_provider(model, billing):
     # C-10: what the LEGACY path's provider heredoc would have resolved for
     # this session's own state.db model/billing_provider columns.
     model_lc = (model or '').lower()
     billing_lc = (billing or '').lower()
-    if billing_lc and billing_lc not in ('', 'none', 'unknown'):
+    if billing_lc and billing_lc not in ('', 'none', 'unknown', 'auto'):
         if billing_lc == 'openrouter' or 'litellm' in billing_lc:
             inferred = _infer_provider(model_lc)
             return inferred if inferred != 'unknown' else billing_lc
@@ -1575,17 +1589,33 @@ def _clean(s, cap=128):
 def _infer_provider(model_lc):
     if "claude" in model_lc or "anthropic" in model_lc:
         return "anthropic"
-    if "gpt" in model_lc or "o1" in model_lc or "o3" in model_lc:
-        return "openai"
+    family = _family_provider(model_lc)
+    if family:
+        return family
     if "gemini" in model_lc:
         return "google"
-    if "grok" in model_lc or "x-ai" in model_lc:
-        return "xai"
     if "deepseek" in model_lc:
         return "deepseek"
     if "llama" in model_lc or "mistral" in model_lc:
         return "meta"
     return "unknown"
+
+
+def _family_provider(model_lc):
+    # Same name cleaning and token list as common.sh input_includes_cache_read
+    # and hermes-report.sh's _infer_provider, so a guessed openai or xai row
+    # gets the same input on both send paths.
+    name = model_lc.rsplit("/", 1)[-1]
+    if name.startswith("ft:"):
+        name = name[len("ft:"):]
+    for prefix in ("global.", "anthropic.", "openai.", "google.", "x-ai."):
+        if name.startswith(prefix):
+            name = name[len(prefix):]
+    if name.startswith("grok-"):
+        return "xai"
+    if name in ("o1", "o3", "o4") or name.startswith(("gpt-", "chatgpt-", "o1-", "o3-", "o4-")):
+        return "openai"
+    return None
 
 
 _ROUTING_LAYER_NAMES = {"openrouter", "bedrock", "custom", "none", "unknown", ""}
@@ -2229,7 +2259,7 @@ PY
         revenium meter completion
         --model "${model_r}"
         --provider "${provider_resolved_r}"
-        --input-tokens "${input_r}"
+        --input-tokens "$(reported_input_tokens "${model_r}" "${provider_resolved_r}" "${input_r}" "${cache_read_r}")"
         --output-tokens "${output_r}"
         --cache-read-tokens "${cache_read_r}"
         --cache-creation-tokens "${cache_write_r}"
