@@ -1,52 +1,44 @@
 # Event-Driven Completion Metering
 
-Use this document for the Phase 32 shadow, canary and fleet rollout. It covers
-path identification, rollout switches, the drain gate, path differences and rollback limits.
+For the Phase 32 rollout, start in shadow mode and check coverage before you enable
+billing on a canary profile. Verify every profile's checksum before switching any
+profile to live mode.
 
 ## What changed
 
-Completion metering can now come from `post_api_request`, a hook fired once per model call,
-rather than being
-reconstructed a minute later from `state.db`'s per-session summary
-counters. A new `revenium-classifier` plugin hook spools one record per
-call to disk; a new cron stage (`api-event-report.sh`) enriches and ships
-those records via `revenium meter completion`.
+The legacy reporter reconstructs usage from per-session counters in `state.db` about
+a minute after the call. With event metering, the `revenium-classifier` plugin
+writes one record to disk each time `post_api_request` fires. Cron runs
+`api-event-report.sh` to add attribution and send each record through `revenium meter completion`.
 
-Only completion metering moved. The rest of the cron pipeline is unchanged:
+Only completion metering changes:
 
-- Agentic jobs remain marker-driven on the cron. `post_api_request`
-  carries no job lifecycle signal: nothing to move them onto. The
-  `revenium-jobs.ledger` and its created-before-outcome gate are untouched.
-- Tool-event metering is unchanged. It was already event-shaped
-  (`post_tool_call.sh` → `tool-event-report.sh`); this phase copied that
-  pattern, not changed it.
-- Guardrail polling remains unchanged. `guardrail-check.sh` was not
-  modified by any plan in this phase.
+- Cron still reads job markers. `post_api_request` does not report job lifecycle events.
+  `revenium-jobs.ledger` still requires job creation before outcome reporting.
+- Tool events still go from `post_tool_call.sh` to `tool-event-report.sh`.
+- `guardrail-check.sh` continues polling guardrails.
 
-The cron remains required. `cron.sh` gained a fifth metering stage
-and a sixth gate stage; the four stages that existed before this phase all
-still run, every tick, unchanged.
+Keep cron running. Phase 32 added event metering and the drain check to the four
+existing stages in `cron.sh`. Cron now runs seven stages, including
+`outcome-metrics-report.sh`.
 
 ## The two paths, and how to tell them apart on a Revenium row
 
-The `--transaction-id` identifies which path produced a metered row and becomes
-the row's transaction identifier in Revenium:
+Check the `--transaction-id` on the Revenium row to identify the reporter:
 
 | Path | Transaction identifier shape | Granularity |
 |------|------------------------------|-------------|
-| Legacy (cron-reconstructed) | `<session_id>-<cumulative_total_tokens>-<muid>` (or `<session_id>-<cumulative_total_tokens>` for a markerless session, and for a classified session's later growth, which carries its latest classification) | One row per session-delta split, computed from `state.db` counters roughly a cron tick after the call |
+| Legacy (cron-reconstructed) | `<session_id>-<cumulative_total_tokens>-<muid>` (or `<session_id>-<cumulative_total_tokens>` for markerless sessions or later growth under the latest classification) | One row per session-delta split, computed from `state.db` counters roughly a cron tick after the call |
 | Event-driven (this phase) | `event:<api_request_id>` | One row per API call, computed from the call that incurred it |
-
-When debugging a row, check the transaction identifier first.
 
 ## The switches
 
-`REVENIUM_EVENT_METERING_MODE=live` alone does not cut over. While legacy completion
-metering remains enabled (`mode=live, legacy=enabled`), the first path to claim a new
-session owns it permanently through `owners/<sid>` (`session_event_owned` in
-`hermes-report.sh`). Before ownership exists, neither ledger means the first claimant wins;
-a legacy-only ledger selects legacy, an event-only ledger selects event and rows in both
-select legacy with a warning.
+`REVENIUM_EVENT_METERING_MODE=live` alone does not cut over. With both reporters
+enabled (`mode=live, legacy=enabled`), `owners/<sid>` records which one bills the
+session. If no record exists, `session_event_owned` in `hermes-report.sh` checks
+both ledgers. Entries in just one select that reporter. Entries in both select
+legacy and trigger a warning. With neither, the first reporter to claim the
+session owns it until rollback or manual intervention.
 
 `cron.sh` starts the legacy stage before the event stage, but legacy snapshots its session
 list at startup. A session created during a long legacy backlog walk can therefore be
@@ -57,15 +49,11 @@ the event path. No safe backlog threshold has been established.
 Set `REVENIUM_LEGACY_COMPLETIONS=disabled` for reliable event-path billing. Otherwise,
 ownership depends on a timing race that the switches do not expose or control.
 
-Two independent, reversible settings control the rollout. Both are
-readable from the environment (highest precedence) or from
-`config.json` (checked when the environment variable is unset), with an
-unrecognised value falling back to the safe default and warning exactly
-once per run: a typo must never silently change what gets billed.
+Both switches read the environment first and `config.json` only when the variable is
+unset. An unrecognized value falls back to the default and logs one warning per run.
 
-Unsupported configuration: do not disable legacy completions while event metering is in
-`shadow` mode. New sessions are then billed by neither path and the drain gate does not
-detect the mismatch because it reads only the drained state.
+Do not disable legacy completions in `shadow` mode. Once the profile drains,
+neither reporter bills new sessions. The drain check cannot detect this mismatch.
 
 For cutover, set event metering to `live` before disabling legacy completions. For
 rollback, re-enable legacy completions before returning event metering to `shadow`.
@@ -75,118 +63,83 @@ rollback, re-enable legacy completions before returning event metering to `shado
 | Event metering mode | `REVENIUM_EVENT_METERING_MODE` | `eventMeteringMode` | `shadow` | `shadow` (ships nothing, writes no ledger line, produces a comparison readout) / `live` (ships for real) |
 | Legacy completions | `REVENIUM_LEGACY_COMPLETIONS` | `legacyCompletions` | `enabled` | `enabled` (the old path keeps billing) / `disabled` (request to stop, see the drain gate below) |
 
-A fresh install of this phase's code does not change behavior: shadow mode
-ships nothing and the legacy path keeps billing exactly as it always did.
-Flipping either switch is a deliberate, later operator action, not a side
-effect of updating the skill.
+A fresh install keeps legacy billing enabled. Updating the skill does not switch
+billing to the event path.
 
-In shadow mode, while `REVENIUM_EVENT_METERING_MODE=shadow`
-(the default), `api-event-report.sh` fully constructs every event's
-`revenium meter completion` argv and then discards it (no CLI call, no
-ledger line) and instead appends one JSON row per session to
-`event-shadow-report.jsonl`, including sessions the event path would have
-held or skipped entirely, with a per-platform aggregate (session count,
-event-row count, database token total, mean coverage ratio) logged once
-per run. Read this before authorising a canary: it is also how the
-gateway question (does `post_api_request` fire on gateway-served turns at
-all) gets answered on real traffic, before any billing changes.
+With `REVENIUM_EVENT_METERING_MODE=shadow` (the default), `api-event-report.sh`
+builds and discards each `revenium meter completion` argument list without calling
+the CLI or writing to the ledger. It appends one row per session to
+`event-shadow-report.jsonl`, including sessions it would hold or skip.
+
+Once per run it logs each platform's session count, event-row count, database token
+total and mean coverage ratio. Before you authorize a canary, check whether
+`post_api_request` fired on gateway turns in your traffic.
 
 ## The drain gate
 
-`drain-status.sh` determines whether the legacy completions path has
-finished with every session it owns. It reads the frozen legacy ledger and
-`state.db` and makes zero HTTP requests.
-A session is drained only when both conditions hold:
+`drain-status.sh` reads the frozen legacy ledger and `state.db` locally. A legacy
+session must meet both conditions to drain:
 
-- Terminal: the session has ended and aged past the settle window, it
-  is gone from `state.db` entirely, or (quick-260818-f1g) it is still
-  open but has gone quiet for longer than `REVENIUM_DRAIN_STALE_SECONDS`, see "Staleness" below. Staleness applies to exactly one of these three
-  branches: an open session with a live activity signal or one that ended
-  recently, is governed by the other two branches unchanged.
-- Quiet: its legacy ledger timestamp has not moved across
-  `REVENIUM_DRAIN_QUIET_TICKS` consecutive checks (default 15).
+- Terminal: the session ended and passed the settle window, disappeared from `state.db`
+  or remained open but inactive past the effective `REVENIUM_DRAIN_STALE_SECONDS`
+  threshold (quick-260818-f1g). Staleness applies only to open sessions.
+- Quiet: its legacy ledger timestamp has not changed across `REVENIUM_DRAIN_QUIET_TICKS`
+  consecutive checks (default 15).
 
 Exit codes: `0` drained, `10` not yet drained, `1` could not determine
 (state.db or the ledger was unreadable). Unknown never resolves to drained;
 the check waits instead of assuming safety.
 
-`hermes-report.sh` re-reads `drain-status.json`'s `drained` field at
-startup, independently of anything else in this document. A request to
-set `REVENIUM_LEGACY_COMPLETIONS=disabled` is refused (with one warning
-per run and completions keep metering) while the gate reports not
-drained or while the status file is missing or malformed. This refusal
-is deliberate: the composition of "the new path skips any session already
-in the legacy ledger" and "the legacy path stops when disabled" would
-otherwise let a session that had prior legacy ledger lines and kept making
-calls after cutover be billed by neither path. That is a silent
-under-bill, not a crash: nothing errors, nothing halts, a slice of usage
-simply never reaches Revenium. If a disable flip appears not to take
-effect, run `drain-status.sh` (or `--json`) directly and look at its
-`pending` list; that is the authoritative account of which sessions are
-still blocking the gate and why.
+At startup `hermes-report.sh` checks `drained` in `drain-status.json`. If the
+profile has not drained or the file is missing or malformed, the reporter ignores
+`REVENIUM_LEGACY_COMPLETIONS=disabled`, logs one warning per run and keeps metering.
+Otherwise, new usage on a legacy session could go unbilled because the event path
+skips sessions already in the legacy ledger.
+
+If legacy billing continues, run `drain-status.sh` (or use `--json`). The `pending`
+list shows which sessions still block the change and why.
 
 ### Staleness (quick-260818-f1g)
 
-Before this addition, an OPEN session (`ended_at IS NULL`) was
-unconditionally non-terminal. The drain gate could never report
-drained while even one session stayed open and a fleet with hundreds of
-sessions that will never close (a long-lived gateway conversation or one
-Hermes' own retention never garbage-collects) could never disable legacy
-completions at all.
+Previously, a single open session (`ended_at IS NULL`) could keep legacy billing
+enabled for the entire profile indefinitely. Long-lived gateway conversations often
+stay open after activity stops.
 
-An open session is now also judged terminal when it has gone quiet for
-longer than `REVENIUM_DRAIN_STALE_SECONDS` (default `604800`, 7 days).
-"Quiet" here is `now - last_seen >= threshold`, where `last_seen` is the
-**later** of the session's newest legacy-ledger timestamp and its
-`last_activity_at` column in `state.db` (when that column exists and is
-populated): `started_at` is deliberately excluded, since a live
-long-running session should never be judged by when it began.
+An open session qualifies as stale when `now - last_seen >= threshold`.
+`REVENIUM_DRAIN_STALE_SECONDS` defaults to `604800` (7 days). "Quiet" here means
+no activity since `last_seen`, the later of the newest legacy ledger timestamp
+and `last_activity_at` in `state.db` when available. `started_at` says nothing
+about whether a long-running session is still active.
 
-The effective threshold is floored at
-`REVENIUM_CRON_SETTLE_SECONDS + 86400`, so a session still inside the
-deliberate metering-deferral window can never be judged stale. That floor
-is not a general bound on ledger lag: a ledger line is appended only
-after a *successful* `revenium` CLI call, so a persistently-failing
-per-session metering path withholds ledger progress indefinitely, with no
-upper bound at all. Safety therefore does not rest on the threshold being
-"big enough"; it rests on the per-session carve-out below. Setting
-`REVENIUM_DRAIN_STALE_SECONDS` to `0` or below disables the staleness
-route entirely and restores the pre-change behaviour exactly (the
-conservative direction: there is no corresponding "go faster than the
-floor" escape hatch).
+The effective threshold cannot fall below `REVENIUM_CRON_SETTLE_SECONDS + 86400`.
+That protects sessions still inside the metering deferral window. It does not bound
+ledger lag. The reporter updates the ledger only after a successful `revenium` CLI
+call, so repeated failures can leave it unchanged indefinitely.
 
-At this fleet's current settings (`REVENIUM_CRON_SETTLE_SECONDS=600`,
-`REVENIUM_DRAIN_STALE_SECONDS=86400`), the effective floor is `87000` seconds
-≈ 24.17 hours. This is the minimum time an open, quiet session can take to
-reach the staleness route to terminal, and therefore the floor on how fast a
-profile whose only remaining pending sessions are long-lived-but-quiet can
-converge. A profile whose pending sessions end normally converges via the
-faster 600-second settle path instead; the floor applies only to the
-staleness route. Phase 33 observed this directly: `lorekeeper` converged
-"right on the Round-3-computed earliest bound," roughly 24h after its slowest
-pending session went quiet.
+Set `REVENIUM_DRAIN_STALE_SECONDS` to `0` or less to disable staleness entirely.
+Open sessions then block draining as before. You cannot override the floor with a
+smaller positive value.
 
-A stale-drained session's verdict is
-re-derived from live inputs on every tick, not decided once: if the
-session resumes, its ledger timestamp or `last_activity_at` moves,
-`last_seen` moves with it, staleness withdraws, `terminal` goes back to
-`false` and `hermes-report.sh`'s next startup re-read of
-`drain-status.json` refuses the disable: legacy resumes billing that
-session on the very next cron tick.
+With `REVENIUM_CRON_SETTLE_SECONDS=600` and `REVENIUM_DRAIN_STALE_SECONDS=86400`,
+the fleet's open sessions needed at least `87000` seconds (about 24.17 hours) of
+inactivity. Sessions that ended normally used the 600-second settle window instead.
+In Phase 33, `lorekeeper` drained "right on the Round-3-computed earliest bound,"
+roughly 24 hours after its last pending session went quiet.
 
-The per-session carve-out is `legacyRetainedSids`. A stale verdict
-being wrong has a real cost: a legacy-owned session is never picked up by
-the event path (`api-event-report.sh` only ships when a record's owner is
-exactly `event`), so suppressing legacy for a session it still owns bills
-that session by neither path and because suppression freezes the
-session's own ledger, the wrong verdict latches: it never
-self-corrects. To make a wrong staleness verdict cost nothing rather than
-cost a permanently-unbilled session, `drain-status.sh` emits
-`legacyRetainedSids`: every tracked session whose terminality rests on
-staleness alone, with no corroborating `last_activity_at` value, plus (when any ledger line failed to parse this run) every
-staleness-granted session (corruption widens the carve-out; it never
-closes the gate). `hermes-report.sh` reads this list at startup and
-resolves suppression per session:
+Every tick recalculates staleness. When activity resumes, a change to the ledger
+timestamp or `last_activity_at` updates `last_seen` and returns `terminal` to
+`false`. At its next startup, `hermes-report.sh` reads `drain-status.json` and
+resumes legacy billing for that session.
+
+`api-event-report.sh` ships only for an `event` owner. If the drain check mistakes a
+failed legacy write for inactivity and suppresses billing, neither reporter bills
+the session. Its ledger timestamp then stays frozen.
+
+To avoid this, `drain-status.sh` lists sessions in `legacyRetainedSids` when
+staleness alone makes them terminal and no `last_activity_at` confirms inactivity.
+If any ledger line fails to parse, it retains every session that drained by
+staleness. Corruption expands the list without closing the gate. At startup
+`hermes-report.sh` applies this rule per session:
 
 ```
 suppress(sid) = REVENIUM_LEGACY_COMPLETIONS=disabled
@@ -194,207 +147,137 @@ suppress(sid) = REVENIUM_LEGACY_COMPLETIONS=disabled
                 AND sid NOT IN legacyRetainedSids
 ```
 
-Suppression is the default; retention is the carve-out. A brand-new
-session that has never appeared in the legacy
-ledger is not tracked, so it is not retained, so it is suppressed, which is what lets the event path own it. A status document with no
-`legacyRetainedSids` key at all (an older `drain-status.sh` or an
-early fail-closed run) suppresses every session exactly as it did before
-this change.
+With legacy disabled and the gate drained, a new session has no legacy ledger
+history and is not retained. The event path can claim it. If an older or early
+fail-closed status file lacks `legacyRetainedSids`, the same rule applies with an
+empty list.
 
-Retaining a session adds no network request. The growth guard and
-zero-delta guard in `hermes-report.sh` both `continue` before any
-`revenium` invocation is built, so "legacy keeps metering a retained,
-quiet session" is a ledger comparison and a `continue`: zero HTTP
-requests, zero wire-shape impact. The carve-out changes which
-sessions emit; it never changes what they emit, so every golden argv
-fixture in `tests/fixtures/compat/` is unaffected by construction.
+For a quiet retained session, the growth and zero-delta checks in `hermes-report.sh`
+both `continue` before building a `revenium` command. Retention adds no HTTP
+requests for idle sessions. It changes which sessions report, not the arguments
+pinned by `tests/fixtures/compat/`.
 
-`drained: true` no longer means "legacy is off." It means "legacy is
-off for everything except the sessions named in `legacyRetainedSids`." On
-a fleet with many long-lived sessions that structurally cannot be handed
-to the event path, the retained list (not the `drained` boolean) is the
-real measure of cutover progress. `drain-status.sh`'s own banner states
-both facts together whenever any session reached terminal by staleness.
+After requesting cutover, check `legacyRetainedSids` even if you see `drained: true`. Legacy billing continues for the listed sessions. When any session drains by
+staleness, `drain-status.sh` reports both the drain result and retention in its
+banner.
 
-New `drain-status.json` fields (all additive, all optional for a reader
-still expecting the pre-this-change shape): `staleSecondsConfigured`,
-`staleSecondsEffective`, `staleEnabled`, `activityColumnPresent`,
-`ledgerUnparsedLines`, `staleDrainedCount`, `staleWithoutActivitySignal`,
-`legacyRetainedSids`. Each `pending` entry also gains a `stale` boolean.
+Older readers can ignore the new `drain-status.json` fields:
+`staleSecondsConfigured`, `staleSecondsEffective`, `staleEnabled`,
+`activityColumnPresent`, `ledgerUnparsedLines`, `staleDrainedCount`,
+`staleWithoutActivitySignal` and `legacyRetainedSids`. Each `pending` entry also has
+a `stale` boolean.
 
 ## The known differences from the legacy path
 
-- One row per API call, not one row per session-delta split. The
-  legacy path splits a session's periodic token delta across its
-  unreported classifications (a GUARDRAIL/CHAT marker pair counts as one
-  and ships as a single `CHAT` row); the event path ships one row per call,
-  carrying that call's own usage under a single `CHAT` operation type. Reason: the call itself, not a
-  cron-tick reconstruction, is now the unit of metering.
-- No client-supplied cost. The event path never sends `--total-cost`;
-  the spooled record carries no cost field and Revenium prices the row
-  server-side from model, provider and tokens. The legacy path's
-  `--total-cost`, when present, is unaffected.
-- Provider resolution is native except through a routing layer. The
-  event path reads the call's own `provider` field directly, unless that
-  field names a routing layer (OpenRouter, a LiteLLM-substring match,
-  Bedrock, `custom` or empty/`none`/`unknown`), in which case it derives
-  the model provider from `response_model`: the model that actually
-  served the call, which is a strictly better input than the legacy
-  path's session-level `model` column for a session that changed models
-  mid-stream.
-- Skill attribution is resolved per call, not per delta window. Both
-  paths ship the CLI 1.4.0 skill dimension (`--skill-name`,
-  `--skill-invocation-trigger` and, when the hub lockfile records the
-  skill, `--skill-source` / `--skill-marketplace-name`). They differ in
-  what "the skill in force" means: the legacy path picks the most recent
-  skill opened at-or-before the *delta window end*, because a delta spans
-  an unknown range of turns; the event path knows each call's own
-  timestamp and attributes the skill open at that call. Two calls in
-  one session that straddle a skill switch therefore carry different
-  skills on the event path and the same one on the legacy path. Neither
-  path extends backward: a skill opened after a call did not influence
-  it, so the flags are simply absent. Neither path ever sends
-  `--skill-kind` or `--skill-plugin-name`: what Revenium expects in them
-  is unknown and a guessed value poisons a dimension worse than an
-  absent one leaves it. `meter tool-event` has no skill flags at all, so
-  tool-event rows are unaffected.
-- Ticket attribution is resolved per session, not per call. Both paths
-  ship the CLI 1.5.0 `--ticket-id` dimension carrying the Hermes Kanban
-  ticket (`t_xxxxxxxx`) a session ran under. Unlike the skill dimension
-  above, there is nothing that varies across a session's calls (a kanban
-  run maps to exactly one session) so the resolver runs once and the same
-  value rides every row. `meter tool-event` has no `--ticket-id`, so
-  tool-event rows are unaffected.
-  - Only exact join keys are used: `task_runs.metadata ->>
-    '$.worker_session_id'`, then `tasks.session_id`. A correlation between a
-    run and a session by *(profile, time window)* is also available and is
-    deliberately not used. Measured offsets on a live fleet are tight
-    (9–18s), which is exactly what makes it tempting: it would lift coverage
-    from ~18% to ~100% while being wrong an unknown fraction of the time. A
-    guessed ticket on a billing row is worse than an absent one.
-  - Expect low coverage today and know that the cap is upstream. Hermes
-    stamps `worker_session_id` only from `kanban_complete` and
-    `kanban_request_review`: two graceful, worker-invoked paths. Every
-    dispatcher-side ending (`timed_out`, `stale`, `reclaimed`, `crashed`,
-    `gave_up`) records none, so runs that crash or time out carry no link at
-    all. Measured 15 of 81 runs on a live fleet board. Raising it is a Hermes
-    change (stamp on the worker's first heartbeat, where the run row is
-    already being written), not a change here.
-  - The board is read from `${HERMES_HOME}/kanban/current` and the database
-    from `${HERMES_HOME}/kanban/boards/<board>/kanban.db`: note the
-    boards subdirectory: `${HERMES_HOME}/kanban/kanban.db` also exists but is
-    not the board store and holds no tasks on a real host. Both paths are
-    read-only and owned by the kanban plugin; this skill never writes them
-    and never creates them when absent.
-  - Every failure is silent and the flag is simply omitted: no board pointer,
-    a board name that is not a bare directory name, a missing or corrupt
-    database, unparseable run metadata or a board predating `task_runs`.
-  - *Caveat, shared by both paths:* the session DB is resolved at
-    process level, so on a multiplexed gateway a session owned by a
-    different profile's home resolves to no skill rows and the flags are
-    omitted. Skill coverage on a multiplex host tracks whichever
-    `HERMES_HOME` the cron stage runs under.
+- Legacy splits the token delta across unreported classifications. Each
+  GUARDRAIL/CHAT marker pair produces one `CHAT` row. Event metering sends one
+  `CHAT` row per main-loop API call with that call's token counts.
+- The event reporter omits `--total-cost` because the spool has no cost field.
+  Revenium prices the row using model, provider and tokens. Legacy can still
+  send `--total-cost`.
+- The event reporter uses `provider` unless it names a router (OpenRouter,
+  Bedrock or a name containing LiteLLM), says `custom` or is empty, `none` or
+  `unknown`. In those cases it infers the provider from `response_model`. The
+  legacy `model` column describes the session and can miss a model change.
+- Both reporters support the CLI 1.4.0 skill flags `--skill-name` and
+  `--skill-invocation-trigger`. When the hub lockfile lists the skill, they also
+  send `--skill-source` and `--skill-marketplace-name`. Neither sends
+  `--skill-kind` or `--skill-plugin-name` because the expected values are unknown.
+  `meter tool-event` has no skill flags.
+
+  The reporters differ on what counts as "the skill in force". If you switch
+  skills between calls in one delta window, the event reporter uses the skill
+  open at each call. Legacy knows only the window's end and uses the last skill
+  opened by then for the entire delta. Neither reporter looks past its cutoff.
+  With no earlier or matching skill, it omits the flags.
+
+  Both reporters read the session database for the cron process's `HERMES_HOME`.
+  On a multiplexed gateway, a session in another profile's database has no
+  matching skill rows. The reporter omits the flags.
+
+- Both reporters use the same CLI 1.5.0 `--ticket-id` for every completion in a
+  session. A Hermes Kanban run maps to one session and one ticket (`t_xxxxxxxx`).
+  `meter tool-event` has no `--ticket-id`.
+
+  The lookup tries `task_runs.metadata ->>
+    '$.worker_session_id'`, then `tasks.session_id`. On one fleet, matching by
+  profile and time window (observed offsets of 9–18s) would have raised coverage
+  from ~18% to ~100%. The error rate was unknown, so billing uses exact IDs only.
+
+  Only 15 of 81 runs on that board had a link. Hermes records `worker_session_id`
+  on `kanban_complete` and `kanban_request_review`. Dispatcher endings (`timed_out`,
+  `stale`, `reclaimed`, `crashed`, `gave_up`) don't record it. Hermes could record
+  the ID on the worker's first heartbeat when it already writes the run row.
+
+  The skill reads `${HERMES_HOME}/kanban/current` and
+  `${HERMES_HOME}/kanban/boards/<board>/kanban.db` without creating or changing
+  either file. The Kanban plugin owns both. `${HERMES_HOME}/kanban/kanban.db`
+  isn't the board store and held no tasks on the host checked.
+
+  The reporter silently omits the flag if the pointer is missing, the board name
+  isn't a bare directory name, the database is missing or corrupt, the run
+  metadata won't parse or the board predates `task_runs`.
 
 ## Rollback
 
-Setting `REVENIUM_EVENT_METERING_MODE` back to `shadow` (or leaving it at
-its default) stops the event path from shipping immediately: it resumes
-constructing argv and discarding it.
+Re-enable legacy completions first. Then return `REVENIUM_EVENT_METERING_MODE` to
+`shadow`. The event path immediately stops sending rows and resumes building and
+discarding argv.
 
-Ownership is durable for sessions the event path already owns
-(quick-260817-tfe / PR #54): once a session's `owners/<sid>` record
-names `event`, the legacy path used to defer to it forever, regardless of
-whether the event path was still actually shipping. That was silently
-correct only while the mode stayed `live`: the instant an operator reverts
-to `shadow`, the event path stops shipping (by design) but the record still
-said `event`, so before quick-260818-0in the session's growth would
-have been billed by NEITHER path, permanently. This is now closed
-(mode-aware legacy takeover): the legacy path takes each event-owned
-session over on its NEXT tick after a revert, records a catch-up floor
-equal to the session's cumulative total at the takeover instant and bills
-only growth above that floor going forward. The cost is a bounded, one-time
-under-bill covering the window between the event path's last shipped row
-and the takeover instant: the same direction (under-bill on doubt, never
-double-bill) this feature has taken everywhere else, accepted for the same
-reason: a double-bill is the worse failure.
+Session ownership persists in `owners/<sid>` (quick-260817-tfe / PR #54). Before
+quick-260818-0in, legacy deferred indefinitely to an `event` record even after the
+event reporter stopped sending rows. Neither path billed subsequent usage.
 
-The takeover is one-way. Once a session's record is flipped to
-`legacy`, nothing flips it back. Returning a session to the event path is a
-deliberate operator action (delete its `owners/<sid>` record while the
-mode is `live`), not something that happens by flipping the mode switch
-back and forth. This is what makes a later `shadow`→`live` flip safe: the
-event path's own total predicate (`api-event-report.sh`) defers forever
-once the record's first line is anything but the exact literal `event`.
+On the next tick after rollback, legacy takes over each event-owned session and
+records its cumulative total as the billing floor. It bills only growth above that
+floor. Usage between the last shipped event and takeover can go unbilled once.
+Starting below that floor could bill the same tokens twice.
 
-No takeover fires while
-legacy completions are disabled (`REVENIUM_LEGACY_COMPLETIONS=disabled`): flipping ownership there would convert a state that heals when the mode
-returns to `live` (the event path resumes and bills) into one that cannot
-(the record would say `legacy`, the event path would defer forever and
-legacy is disabled). An operator who has already disabled legacy
-completions must re-enable them before reverting the event-metering
-mode or the affected event-owned sessions simply stay un-taken-over (and, since the event path is also not shipping in `shadow`, un-billed) until legacy is re-enabled.
+Takeover is one-way. Switching back to `live` does not change a `legacy` owner.
+`api-event-report.sh` defers whenever the first line of an existing record is not
+exactly `event`. To return a session to event billing, delete its `owners/<sid>`
+record while the mode is `live`.
+
+With `REVENIUM_LEGACY_COMPLETIONS=disabled`, legacy cannot take over. If you already
+switched to `shadow`, re-enable legacy immediately. Neither path bills those
+sessions while both are off.
 
 **Session ownership and the legacy-claim abstention (quick-260818-jbl,
-CLAIM-01..05).** The claim block above assumes a session already has SOME
-ownership history to resolve. A brand-new session (rows in NEITHER the
-`HERMES:` nor the `API:` ledger) has none and the claim's own default was
-written when legacy always billed: `claim_side="legacy"`. Since
-quick-260818-f1g, legacy completions can be suppressed per session
-while that claim still runs, so a brand-new session under suppression used
-to be claimed `legacy`, written durably and then never billed by legacy
-(suppressed), and never billed by the event path either, because its own
-ship predicate defers to any existing record whose first line is not the
-exact literal `event`. That is a silent, permanent under-bill for every new
-session created during the exact window CLAIM-01 describes.
+CLAIM-01..05).** New sessions have no `HERMES:` or `API:` ledger entries. Before the
+fix, `claim_side="legacy"` persisted even when quick-260818-f1g suppressed legacy
+billing for that session. The event path then saw a `legacy` owner and deferred
+permanently.
 
-The fix is an abstention: legacy writes no ownership record at all when
-it is suppressed for a session AND neither ledger holds rows for it AND no
-record exists yet. With nothing claimed, whichever path is actually live
-claims the session atomically on its own next tick: under `cron.sh`'s
-fixed legacy-then-event stage order, this resolves inside the SAME tick
-whenever `REVENIUM_EVENT_METERING_MODE=live`. Abstaining was chosen over
-two rejected alternatives: claiming `event` on the event path's own behalf
-(false whenever the event path is not live and self-locking: the
-mode-aware takeover above will not undo it while suppression holds) and
-teaching the event path that a zero-row `legacy` record is claimable
-(re-derives ownership from the peer's mutable, prunable billing ledger,
-exactly the mechanism PR #54 exists to delete).
+Legacy now leaves the session unclaimed only when billing is suppressed for that
+session, neither ledger has rows for it and no owner record exists. The active
+reporter claims it atomically. With `REVENIUM_EVENT_METERING_MODE=live`, the event
+stage follows legacy in `cron.sh` and can claim it in the same tick.
 
-The per-tick aggregate uses two severities. Like the other
-ownership aggregates in this document, a single line fires once per tick
-when the count is non-zero and is silent at zero: never a per-session
-line. Its severity depends on whether the event path is live for THIS
-tick's legacy run:
+Claiming `event` on its behalf could strand a session in shadow mode. Letting the
+event path reclaim any `legacy` owner with no rows would make ownership depend on a
+ledger that can be pruned (PR #54).
 
-- `info`: the event path is live. In normal cutover flow, the sessions
-  named in the count are claimed and billed by the event path this same
-  tick.
-- `warn`: the event path is not live. Nobody will claim or bill these
-  sessions this tick. The line names both recovery routes (below) and both
-  remedies: flip `REVENIUM_EVENT_METERING_MODE=live` or set
-  `REVENIUM_LEGACY_COMPLETIONS=enabled`. Do not wait on this warn: act on
-  one of the two remedies.
+Legacy logs one aggregate line per tick when it skips any claims. The severity
+depends on the event mode at legacy startup:
 
-The recovery bound (AX-Q16) has two independent routes. An earlier draft described abstention as
-"fully recoverable," which overstated it. The routes have different bounds and permanent
-loss requires both to be closed:
+- `info`: the live event reporter normally claims and bills these sessions later
+  in the same tick.
+- `warn`: neither reporter will claim or bill these sessions this tick. Act now.
+  The warning lists both recovery routes: set `REVENIUM_EVENT_METERING_MODE=live`
+  or `REVENIUM_LEGACY_COMPLETIONS=enabled`.
 
-- Route A, flip the event path to `live`: recovers from the session's
-  spool file (`EVENT_SPOOL_DIR/<sid>.jsonl`). Bounded by
-  `REVENIUM_MARKER_RETENTION_DAYS` (default 30) from the session's last
-  event and only reachable when an operator runs the manual
-  `prune-markers.sh` (never wired into cron).
-- Route B, set `REVENIUM_LEGACY_COMPLETIONS=enabled`: recovers from
-  the session's row in `state.db`, which this skill never writes and never
-  prunes, at a zero baseline (billing the full cumulative total exactly
-  once: correct-by-design for a baseline-0 claim, not an over-bill).
-  Bounded only by however long Hermes itself retains the session row.
+Recovery (AX-Q16) depends on two independent retention windows. Usage is lost
+permanently only after both close:
 
-Once a session's sid leaves `state.db`, Route B closes on its own and
-`prune-markers.sh`'s owners pass removes any stray ownership record for
-that sid too: the identical terminal state today's durable-`legacy`
-default would reach anyway. Abstention is never worse than the pre-fix
-behaviour on this axis; it is strictly better inside both recovery windows.
+- Route A: switch event metering to `live` to recover from `EVENT_SPOOL_DIR/<sid>.jsonl`.
+  `prune-markers.sh` can remove the spool after `REVENIUM_MARKER_RETENTION_DAYS`
+  (default 30) from the last event. Only a manual run prunes it. Cron does not.
+- Route B: set `REVENIUM_LEGACY_COMPLETIONS=enabled` while Hermes still retains the
+  session in `state.db`. Legacy starts at zero and bills the full cumulative total
+  once. The skill never writes or prunes that session row.
+
+When Hermes removes the session from `state.db`, Route B closes. The owners pass in
+`prune-markers.sh` also removes any remaining ownership record for that session.
 
 A `legacy` owner record with no second line (no baseline) and zero rows in either billing
 ledger can only have been written by the pre-fix defect (AX-Q15). This is a migration
@@ -404,62 +287,38 @@ because the record's first line is not `event`) until an operator applies
 the remedy: delete `owners/<sid>` while the event path is `live` and the
 next event-path tick claims it fresh.
 
-The guard resolves liveness from
-the SAME `REVENIUM_EVENT_METERING_MODE` / `eventMeteringMode` switch the
-event shipper itself reads. There is deliberately no liveness heuristic (no "has the event ledger grown recently", no spool freshness, no
-cron-registration probe) because inferring liveness from a mutable
-artifact would re-import the exact order-dependence PR #54 exists to
-eliminate. Consequence: a profile whose config says `live` while
-`api-event-report.sh`'s cron stage is not actually scheduled to run is
-**not** covered by this guard: the legacy path will see
-`EVENT_PATH_LIVE=true` and keep deferring to a path that has, in fact,
-stopped shipping. This is the "uninstall the event path" case. Runbook
-step: before removing `api-event-report.sh`'s cron stage (or the plugin
-that spools its input), either revert `REVENIUM_EVENT_METERING_MODE` to
-`shadow` first (letting the next legacy tick take every event-owned
-session over normally) or clear the affected sessions' `owners/<sid>`
-records directly so the legacy path backfills them fresh.
+The guard reads the same `REVENIUM_EVENT_METERING_MODE` / `eventMeteringMode` switch
+as the event reporter. It does not inspect ledger growth, spool freshness or cron
+registration. If `api-event-report.sh` is missing from cron but the mode is `live`,
+legacy sees `EVENT_PATH_LIVE=true` and defers even though nothing ships.
 
-The two scripts resolve the mode independently at process startup: two
-sequential reads by two processes, never a shared read. Under cron this can
-never bite: `cron.sh` always runs the legacy stage before the event stage,
-both inside one `cron.lock`, so no same-tick race is constructible. The
-exposure opens only when `api-event-report.sh` is run BY HAND, out of
-band, while a revert is in progress: an out-of-band `live` invocation could
-invoice tokens for a session in the microseconds around the takeover. The
-takeover guards against this by re-reading the session's live `state.db`
-total immediately before publishing the floor, so anything the out-of-band
-shipment already recorded in `sessions` is floored out rather than
-re-billed. The residual (tokens not yet reflected in `sessions` at that
-instant or shipped in the microseconds after the floor is published) is
-bounded and accepted, not fixed. The one instruction that removes it
-entirely: do not run `api-event-report.sh` by hand while a revert is in
-progress: let the cron stages do it.
+Before removing the event stage or its spooling plugin, re-enable legacy, return
+`REVENIUM_EVENT_METERING_MODE` to `shadow` and let the next legacy tick take over.
+Alternatively, clear the affected `owners/<sid>` records directly so legacy can
+backfill those sessions.
 
-Rollout ordering is unchanged from PR #54. The skew hazard is
-directional: an old legacy build racing a new event-aware build can
-double-bill. The skill update must reach EVERY profile, verified by
-**checksum, not presence** (a stale classifier can sit at a path that
-"looks" current, see the trace-type-uncategorized history for exactly
-this failure mode), before ANY profile flips `shadow`→`live`.
+**Do not run `api-event-report.sh` by hand during rollback.** Each reporter reads
+the mode independently at startup. `cron.sh` runs legacy first and then the event
+stage under one `cron.lock`. A manual `live` run can overlap takeover.
 
-The legacy ledger was frozen, never migrated (a deliberate design
-choice: the two ledgers key on per-call `api_request_id` versus
-per-session-total identifiers that are not equivalent, so migrating between
-them risked retroactive double-metering), so re-enabling the legacy
-completions stage for a session the event path never owned runs against an
-intact record exactly as before. For a session the event path DID own,
-"exactly as before" is no longer literally true, see the takeover
-behaviour above.
+Legacy rereads the current `state.db` total immediately before it publishes the
+floor. That excludes usage already recorded in `sessions` from subsequent billing.
+Tokens not yet reflected in `sessions` or shipped just after publication can still
+be billed twice.
 
-Rollback cannot undo rows the event path has already shipped.
-Each exists in Revenium under the `event:<api_request_id>`
-transaction-identifier scheme. The legacy path cannot reproduce that key
-from the frozen `HERMES:` ledger, so those specific rows cannot be
-re-derived or re-shipped under the legacy shape. This is exactly why the
-canary flip (letting the event path ship for real on even one profile) is
-gated behind an explicit operator decision rather than happening as a
-byproduct of deploying this phase's code.
+Before switching even one profile from `shadow` to `live`, verify the update by
+**checksum, not presence** on every profile (PR #54). An older classifier can still
+occupy the expected path. An old legacy build running alongside a new event-aware
+build can double-bill.
+
+The legacy ledger stays intact. Its session totals do not map to per-call
+`api_request_id` values, so migrating entries could double-count past usage. Legacy
+resumes from the existing ledger for sessions the event path never owned. For former
+event sessions it uses the takeover floor.
+
+Rollback cannot undo rows already in Revenium. The frozen `HERMES:` ledger cannot
+reproduce an `event:<api_request_id>` transaction identifier. Even a single live
+canary therefore requires explicit approval.
 
 ## Shadow-stage findings (2026-08-17)
 
@@ -467,44 +326,27 @@ The shadow stage ran fleet-wide (all ten metered profiles) for roughly 20 hours
 before this readout. `revenium-api-events.ledger` stayed empty on every profile
 throughout: shadow mode shipped nothing, as designed.
 
-**The gateway question is answered: `post_api_request` fires on gateway-served
-turns.** A live, continuously-open gateway-served conversation (channel-name
-platform value, not the literal string `gateway`: matching the caveat this
-document's design phase raised) produced spooled events with exact per-call
-agreement against `state.db` for the portion of its history inside the shadow
-window. Corroborated independently by the owning profile's own gateway-service
-and channel-integration configuration. This closes the one open question the
-shadow stage existed to resolve before any canary could be authorised.
+`post_api_request` fired in a continuously open gateway conversation. The profile's
+service and channel configuration confirmed the source. `platform` held the channel
+name rather than `gateway`. Per-call usage matched `state.db` exactly for the part
+of the conversation inside the shadow window.
 
-Of 14 real sessions observed across cron, CLI and
-gateway-served surfaces, 12 showed exact 1.000 event-vs-database token
-agreement. The two exceptions were each individually explained rather than
-averaged away: one was a multi-week-old session whose database counter
-reflects its entire history while the event count only reflects the shadow
-window (a scale mismatch, not a missed call); the other was a single
-still-in-flight, multi-call session where the event count briefly ran ahead of
-a database snapshot taken moments earlier (a measurement-instant race that
-resolves on the next tick, confirmed to involve no duplicate event records).
+Across cron, CLI and gateway traffic, 12 of 14 sessions had an event-to-database
+token ratio of 1.000. One multi-week session had a lifetime database count but
+only a window's worth of events. In another session, calls were still running and
+the event count briefly exceeded an earlier database snapshot. The counts matched
+on the next tick. The spool had no duplicates.
 
-**The three predicted systematic deltas are confirmed on real traffic, with no
-surprises beyond them:**
+The comparison also checked row counts, pricing inputs and provider selection:
 
-- Row count and operation type. At the time of this measurement the legacy
-  path shipped a session-delta pair (one `GUARDRAIL` row, one `CHAT` row,
-  tokens split via `equal_split`); the legacy path has since collapsed that
-  pair into one `CHAT` row, and the event path replaces it with one `CHAT` row
-  per API call. Observed 1–23 event rows per
-  session against the legacy path's fixed two, with exact token conservation
-  on every session where a clean comparison was possible.
-- Cost. The event path never sent `--total-cost` on any observed row, as
-  designed: Revenium prices these rows server-side.
-- Provider. The event path's resolved provider matched the legacy path's
-  would-be resolution on every observed row. The routing-layer fallback
-  branch (added for installs that route through OpenRouter, LiteLLM or
-  Bedrock) was not exercised on this fleet's traffic in this window: every
-  provider value seen was already a direct model-provider name. Kept in place
-  rather than removed: this fleet's provider mix is not guaranteed to stay
-  that way and other installs have needed exactly this fallback before.
+- Legacy then split tokens with `equal_split` across two rows (`GUARDRAIL` and
+  `CHAT`). The event reporter built 1–23 `CHAT` rows per session, one per API call.
+  Token totals matched wherever the windows were comparable. Legacy now combines
+  the pair into one `CHAT` row.
+- No event argument list included `--total-cost`. Revenium prices live rows.
+- Both reporters resolved the same provider on every row. All calls named the
+  model provider directly, so the test didn't exercise the OpenRouter, LiteLLM or
+  Bedrock fallback. Other installations have needed that fallback.
 
 A cross-profile shadow-report defect was found and fixed. The original implementation
 swept every profile's spool directory, causing one profile's sessions to appear in other
@@ -547,46 +389,29 @@ be added before rollout.
 
 ## Where to look if you build on this
 
-- `skills/revenium/scripts/api-event-report.sh`: the shipper: the settle
-  gate, the legacy-ledger partition, the temporal marker join, provider
-  resolution and the shadow/live mode branch.
-- `skills/revenium/scripts/drain-status.sh`: the drain gate's own
-  implementation and its exit-code contract.
-- `skills/revenium/scripts/hermes-report.sh`: the one outer guard around
-  the legacy completion-emission block that reads the drain gate.
-- `tests/fixtures/compat/meter-completion-event.golden.json`: the event
-  path's own pinned argv shape; see `tests/fixtures/compat/README.md` for
-  how it relates to (and stays separate from) the legacy v1.x contract.
+- `skills/revenium/scripts/api-event-report.sh` checks the settle window and
+  legacy ledger, matches markers by timestamp, resolves the provider and selects
+  shadow or live mode.
+- `skills/revenium/scripts/drain-status.sh` implements the drain check and exit codes.
+- `skills/revenium/scripts/hermes-report.sh` checks drain status before reporting
+  legacy completions.
+- `tests/fixtures/compat/meter-completion-event.golden.json` pins the event argv.
+  `tests/fixtures/compat/README.md` explains why legacy v1.x has a separate fixture.
 
 ## Idempotency, proven live
 
-This was proven by forced reruns on a live host on 2026-08-18, not inferred from the
-idempotency key's uniqueness.
+On 2026-08-18, a new session on a drained profile with live event metering and
+legacy completions disabled produced one event row. Logs confirmed that all three
+back-to-back reruns executed rather than skipping on the cron lock.
 
-A session was induced on a drained profile with the event path live and legacy
-completions disabled. It was claimed by the event path and shipped one row. The
-metering stages were then invoked three times back to back, each invocation
-evidenced by its own log lines rather than assumed: a run silently skipped on
-the cron lock would prove nothing.
+Each run logged `duplicate-skipped-events=1`. The spool still held the record,
+so the reporter read it again and the ledger prevented a duplicate. The event,
+legacy completions, jobs and tool-events ledgers all stayed byte-identical to
+their original snapshots. Revenium still showed one row.
 
-After three re-runs:
+To rule out a reporter that had stopped sending altogether, the test added a
+second session and reran the reporter once. Both the event ledger and Revenium
+gained exactly one row.
 
-- All four ledger surfaces were byte-identical to their pre-run snapshots: the event ledger, the legacy completions ledger, the jobs ledger and the
-  tool-events ledger.
-- The event shipper reported `duplicate-skipped-events=1` on every run, so the
-  record genuinely reached the presence check rather than being filtered
-  earlier at the ownership gate.
-- The spool file still held its record. This is the case the legacy path never
-  had: spool records are not consumed on ship, so every re-run necessarily
-  re-reads what it already shipped and the ledger is the sole barrier to a
-  duplicate.
-- Server-side, the session still carried exactly one row.
-
-A negative control ruled out an inert shipper: one further session was induced
-and re-run once and both the event ledger and the server gained exactly one
-row. Without it, a shipper broken so badly it sent nothing at all would have
-produced an identical clean result.
-
-Note on ordering: an earlier attempt at this proof was recorded as not-run
-because every candidate session was skipped at the ownership gate, upstream of
-the presence check. A byte-identical ledger is necessary but not sufficient: confirm the records under test actually reached the logic being tested.
+An earlier attempt counted as not run. The ownership check skipped every candidate
+before the ledger lookup. Check the duplicate counter as well as the ledger.

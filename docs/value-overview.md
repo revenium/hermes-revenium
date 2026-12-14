@@ -2,27 +2,25 @@
 
 [← Documentation index](README.md) · [Full reference →](value-and-roi.md)
 
-> **Experimental, opt-in, off by default.** An install that leaves it off meters exactly as
-> it does today.
+> **Experimental and off by default.** Enabling evaluation adds a call to your configured
+> model provider. Reporting the estimate to Revenium requires separate opt-ins.
 
-This overview explains the mechanism, the number's limits and an annotated configuration
-for a software engineering team.
-
-[Job value and ROI](value-and-roi.md) is the full reference for every field, failure mode,
-the wire format and troubleshooting. Start here and use the full reference when needed.
+In this example, the evaluator estimates that a bug fix saved 1.5 hours. Review costs $45.
+[Job value and ROI](value-and-roi.md) covers the fields, wire format and troubleshooting.
 
 ---
 
 ## The problem
 
-Agent spend shows what you spent in tokens and dollars, but not what the work produced.
-
-This feature adds an estimate of what each completed task arc was *worth* to the record that
-already carries its cost. A Revenium dashboard can then show value and cost side by side.
+You can meter every token an agent used to fix a bug and still have no idea how much
+work it saved. The classifier can estimate that effort from the session transcript.
+If you report the estimate, Revenium can show it alongside the job's metered cost.
 
 ## How it works
 
-The existing plugin and cron perform six steps. The feature adds no background service.
+The classifier plugin and the existing cron job handle evaluation and reporting. The
+reporting steps in the diagram assume a reportable estimate. A job can have an outcome
+without a value or any timeline metrics.
 
 ```mermaid
 flowchart LR
@@ -36,66 +34,39 @@ flowchart LR
     G --> H["Append four entries to the<br/>job's Outcome timeline"]
 ```
 
-1. The agent finishes a task arc: a coherent piece of work with a goal, such as fixing a bug
-   or reviewing a PR, rather than a single turn.
-2. The classifier labels it. This already happens today; it is what puts `--task-type`
-   on your metered rows.
-3. Only successful arcs are valued. A failed or abandoned arc keeps its cost and gets no
-   value. Nothing infers success from a transcript that merely sounds productive.
-4. One extra LLM call on your provider estimates two assumptions: hours of human work
-   avoided and the loaded hourly rate of the person who would have done it. The model
-   is never asked for a dollar figure; it is asked for the inputs and the skill multiplies
-   them. A total the model volunteers anyway is discarded.
-5. Your costs are subtracted and the result ships with the job's outcome on the next
-   cron tick.
-6. A later cron stage appends the estimated value, hours saved, assessment confidence and
-   one completed-job count to the job's Outcome timeline. It runs only for reportable
-   original assessments and keeps a separate local ledger because the remote append cannot
-   be read back, amended, deleted or deduplicated.
-
-The model can decline. Abstaining is an expected answer, not a failure. When the work is
-trivial or unclear, the evaluator returns nothing and the job reports its outcome with no
-value attached. An evaluator that never declines would be indistinguishable from one that
-always inflates.
-
-The skill never divides. It sends a value, the costs it was netted against and a list of
-which costs were and were not included. Revenium already holds the metered AI cost for that
-job and computes the ratio on its side.
+1. A task arc covers one goal, such as fixing a bug or reviewing a PR. It can span several turns.
+2. The classifier already supplies `--task-type` on metered rows. It also infers the job's status.
+3. Only `SUCCESS` qualifies for evaluation. Failed or abandoned work still incurs cost.
+4. The model estimates the hours a person would have spent and that person's loaded hourly
+   rate. The skill multiplies the two and ignores any total the model returns. If the work
+   is trivial or unclear, the model can abstain. The job still reports its outcome.
+5. The skill subtracts your configured costs locally. On the next eligible cron tick, the
+   reporter sends the low end of a reportable estimate and accounts for costs separately.
+   Revenium calculates ROI using the job's metered AI cost.
+6. A later cron stage appends estimated value, hours saved, assessment confidence and one
+   completed-job count to the Outcome timeline for reportable original assessments only.
+   Keep the local ledger. The platform can't read back, amend, delete or deduplicate an append.
 
 ## What the number means
 
-| | |
-|---|---|
-| It is | An unverified model estimate, derived from two capped assumptions, recorded alongside those assumptions so anyone can see what produced it. |
-| It is not | A measurement, an observed outcome or a customer-confirmed one. Nothing downstream is watched to confirm the claimed benefit occurred. |
-| On the wire | The low end of the estimated range, not the midpoint. It understates by design. |
-| Labelled | Every record carries `evidence_class: MODEL_ESTIMATED`, so an estimate stays distinguishable from a measurement after the fact. |
+The default model estimate rests on two capped assumptions. The record includes both
+and labels the result `evidence_class: MODEL_ESTIMATED`. The transcript doesn't show
+whether a customer accepted the fix or whether the bug recurred.
 
-`revenium jobs roi` does not display the evidence label. An estimate appears there with
-the same weight as a measured figure. Readers need separate notice that the number is an
-estimate because the product does not provide it.
+The reporter sends the low end of the range. Even that figure can overstate the benefit.
+`revenium jobs roi` displays estimates and measurements alike. Check `basis.evidence`
+in the outcome history before interpreting the number.
 
 ## When the estimate does not fit: a revenue-generating agent
 
-Everything above describes one of the six economic mechanisms this product
-recognises: `labor_substitution`, the value of human work avoided. `hours × rate` is a
-model of that mechanism and of no other.
+Suppose a hospitality agent takes a guest enquiry and books a room. If you're trying to
+price the clerk's time, `labor_substitution` and `hours × rate` may fit. If you're trying
+to attribute part of the booking to the agent, hours saved won't tell you what the guest
+would have spent otherwise.
 
-Some agents do not substitute for labour. Consider a hospitality agent that takes a guest
-enquiry and completes a room booking. Hours saved is the wrong measure because the agent
-produced a revenue event rather than saving clerk time. The automated estimator would price
-the wrong outcome.
-
-`incremental_revenue` covers this case.
-
-The agent can never claim it. `incremental_revenue`, `quality_decision_improvement` and
-`risk_avoidance` are operator-only. The evaluator's mechanism
-resolver tests against a narrower set that does not contain them, so there is no code path
-by which a model response can select one, whatever it claims. An agent asserting it earned
-revenue is precisely the self-attribution this product is built to refuse.
-
-You declare the value; the skill computes nothing. A revenue outcome is recorded after
-the fact, by an operator, one job at a time:
+The evaluator can't select `incremental_revenue`, `quality_decision_improvement` or
+`risk_avoidance`. An operator can declare any of these mechanisms. To record a booking
+after the fact, pass the amount you've already attributed to that job:
 
 ```bash
 bash ~/.hermes/skills/revenium/scripts/correct-assessment.sh \
@@ -114,33 +85,28 @@ bash ~/.hermes/skills/revenium/scripts/correct-assessment.sh \
 In the example above the stay is worth `$680` and the operator has decided 15% of it is
 attributable to the agent. `--value` takes 102, not 680.
 
-Putting full business revenue into an agent-metering record risks double counting the same
-margin already claimed by the channel, loyalty programme, pricing engine and marketing
-attribution. Supplying only the attributed figure keeps gross revenue out of this layer and
-keeps the attribution policy outside the metering tool.
+Reporting the full stay could count revenue that the booking channel or loyalty program
+already claims. The correction command never receives the gross amount. A configured
+`revenueCard` works differently: it can multiply a gross amount by a stated fraction.
 
-`--attribution-fraction` and `--attribution-basis` document how you reached the figure;
-they never derive it. The fraction is validated only as a finite number in `[0, 1]`
-because there is nothing here to check it against. The basis is mandatory: a fraction
-without a stated basis is refused and the reporter forwards the two together or not at all.
+`--attribution-fraction` and `--attribution-basis` explain the allocation. The command
+checks that the fraction is finite and in `[0, 1]`. It can't verify your share or compute
+it from the booking. A fraction requires a basis. The reporter sends both or neither.
 
-A declared fraction is an operator assertion, not evidence. It never moves `evidence_class`
-toward a causal label and declaring one does not make a record `CUSTOMER_CONFIRMED`.
+Declaring a fraction doesn't change `evidence_class`. It supplies no evidence of causation
+or customer confirmation (`CUSTOMER_CONFIRMED`).
 
 ### What this does not give you
 
 | | |
 |---|---|
-| Volume | One job per invocation, human-invoked, deliberately unreachable from cron. There is no bulk or booking-system ingestion path. At real hospitality volume you would need one and it is not built. |
-| A defensible share | The stay's margin is knowable. The agent's *share* is not. Any fraction assumes "no agent, no booking," a causal claim outside this product's boundary. A holdout study would route some enquiries through the agent and some elsewhere. That is a different evidence class and needs a study contract this tree only stubs. |
-| Realized value | Credit at booking time is a forecast. A cancelled stay does not retract it. |
-
-Declaring a fraction records the assumption separately so it travels with the number. It
-does not validate the assumption.
+| Volume | Run the correction command once per job. Cron never invokes it. It doesn't import bookings in bulk or read your booking system. |
+| A defensible share | A 15% allocation is a policy choice. To estimate how many guests would have booked anyway, compare similar enquiries with and without the agent in a holdout study. The skill defines a study contract but doesn't run the study. |
+| Realized value | Credit at booking time is a forecast. A cancellation doesn't retract it. |
 
 ## The configuration
 
-One block in `~/.hermes/state/revenium/config.json`. The amounts below are illustrative
+Add this block to `~/.hermes/state/revenium/config.json`. The amounts below are illustrative
 operator assumptions for a software engineering team. They are not product defaults,
 measurements or values produced by the evaluator. Each amount is a flat cost in the
 configured currency, applied once to a completed job arc of that type.
@@ -171,16 +137,14 @@ configured currency, applied once to a completed job arc of that type.
 }
 ```
 
-JSON does not support comments, so the annotations follow the example.
-
 ### The switches
 
 | Key | Value | Why |
 |---|---|---|
-| `enabled` | `true` | Turns evaluation on. Must be a literal boolean. The string `"true"` or the number `1` leaves it off with no warning. Same for the key below. |
-| `experimentalReportEstimates` | `true` | Lets a value be reported. Set it to `false` (or omit it) to compute and store estimates locally while withholding the figure from the wire. See [Rolling it out](#rolling-it-out). |
-| `reportModelEstimates` | `true` | Needed for this evaluator's estimates in particular: every one is labelled `MODEL_ESTIMATED`, which is withheld unless this is also `true`. Leave it off to report only customer-configured or measured values. `revenium jobs roi` shows a reported estimate with the same weight as a measurement. |
-| `evaluator` | `"llm"` | The default. Named explicitly here so the file documents itself. |
+| `enabled` | `true` | All three switches require literal booleans. The string `"true"` or the number `1` leaves evaluation off without warning. |
+| `experimentalReportEstimates` | `true` | Allows reporting. Set it to `false` or omit it to keep the estimate on disk. The model provider still receives transcript data. See [Rolling it out](#rolling-it-out). |
+| `reportModelEstimates` | `true` | This evaluator produces `MODEL_ESTIMATED` values. Reporting them requires this switch too (`true`). Leave it off to withhold model estimates. `revenium jobs roi` displays estimates and measurements alike. |
+| `evaluator` | `"llm"` | Uses the default evaluator. |
 | `currency` | `"USD"` | Must match what the evaluator returns or the assessment is rejected. Supported: `USD`, `EUR`, `GBP`, `CAD`, `AUD`, `JPY`, `CHF`. |
 
 ### The two ceilings
@@ -190,65 +154,49 @@ the evaluator abstain and record the reason instead of quietly clamping the valu
 
 | Key | Value | Why this number |
 |---|---|---|
-| `maxHoursSaved` | `16` | Two working days. The shipped default is `40`, a full week and more than most single agent arcs plausibly replace. A tighter ceiling causes inflated estimates to abstain. Raise it only if legitimate arcs abstain. |
+| `maxHoursSaved` | `16` | Two working days, compared with the default of `40` hours. Raise the limit if it rules out plausible estimates. |
 | `maxLoadedRate` | `220` | A loaded senior-engineer hour: salary plus benefits, taxes and overhead. Use your finance team's loaded-cost figure if available. The shipped default is `500`. |
 
-Together they cap any single arc at `16 × 220 = $3,520`. Nothing can exceed that, whatever
-the transcript says or the model returns.
+Together they cap the gross point estimate for a single arc at `16 × 220 = $3,520`.
 
 ### The costs
 
-`costs` holds the organization's own cost assumptions for accepting an agent's output.
-The skill defines the category names; the operator supplies the amounts. The classifier
-does not derive them from the transcript, evaluator response, metered AI usage or a
-Revenium API. `estimated_value` stays the gross figure; `net_value` is the figure after
-the configured costs for that job type are subtracted.
-
-Four categories exist and the keys are fixed:
+You supply `costs` by job type. The classifier doesn't infer costs from the transcript,
+evaluator response, metered AI usage or a Revenium API. It subtracts the amounts you supply
+from the gross `estimated_value` to calculate `net_value`. The four keys are fixed.
 
 | Category | What it means for an engineering team |
 |---|---|
-| `human_review` | Someone reads the diff before it lands. Almost always non-zero. |
+| `human_review` | Someone reads the diff before it lands. |
 | `rework_or_error` | What it costs when the agent gets it wrong and a person fixes it. |
 | `handoff` | Work required after accepting the output to put it into the operating workflow or system of record. |
 | `training_or_change` | Bringing the team up to speed on a new pattern or tool. |
 
-`handoff` is a per-job operational cost. It starts after someone accepts the agent's output
-and ends when that output is usable in the real process. Copying an approved narrative into a
-case-management system, attaching evidence, updating disposition fields and routing the case
-to the next queue are handoff work. Deciding whether the narrative is correct is
-`human_review`; correcting it is `rework_or_error`; teaching people a new procedure is
-`training_or_change`. It is not the cost of connecting Revenium, building an API or setting
-up the agent. Those are one-time build costs, not per-job costs and this model does not
-carry them.
+Count `handoff` only after someone accepts the output. For example, entering an approved
+narrative in a case system, attaching evidence, updating disposition fields and routing
+the case all count. Checking the narrative is `human_review`. Fixing it is `rework_or_error`
+and teaching the procedure is `training_or_change`. The model excludes one-time costs
+such as connecting Revenium, building an API or setting up the agent.
 
-Three rules decide what actually happens:
+Costs have no default across job types. If a job type is missing, the skill subtracts
+nothing. For `bug_fix`, `handoff: 0` means you checked and found no handoff cost. For
+`code_review`, the missing key means you don't know. Malformed amounts also count as
+unknown. Only supplied amounts enter the calculation.
 
-- Keyed by job type, with no default. A job type absent from `costs` nets nothing. There
-  is no fleet-wide bucket, which is why every type your team produces is listed
-  above.
-- A supplied `0` and an omitted key are different. `0` means
-  "we checked, this costs nothing" and participates in the arithmetic as a known zero. An
-  omitted key means "we do not know", is recorded as unknown and stays out of the
-  subtraction. `bug_fix` above says handoff is genuinely free; `code_review` says nothing
-  about handoff at all.
-- Malformed values fail to unknown, never to zero. A typo will not quietly corrupt the
-  subtraction.
-
-Reasoning behind the figures above, at a $220 loaded hour:
+The examples assume a loaded rate of $220 per hour.
 
 | Job type | Cost | Reasoning |
 |---|---|---|
 | `bug_fix` | review 45, handoff 0 | ~12 min of review. A one-line fix ships on the existing pipeline, so handoff is a true zero, not an unknown. |
-| `code_review` | review 20 | The agent's review is a first pass; a person still skims it. Nothing to integrate. |
+| `code_review` | review 20 | The agent's review is a first pass; a person still skims it. Handoff cost is unknown. |
 | `feature_development` | review 90, handoff 120 | ~25 min of review, plus coordination to land the change. |
 | `refactoring` | review 60, rework 40 | Behaviour-preserving changes need careful review because subtle errors can look correct. |
 | `debugging` | review 45 | Priced like `bug_fix` review; the diagnosis still needs confirming. |
-| `testing` | review 30, handoff 0 | New tests join the existing suite for free. |
+| `testing` | review 30, handoff 0 | Adding the tests to the existing suite takes no extra handoff work. |
 | `devops` | review 75, rework 60 | Highest rework figure on the list. Infrastructure mistakes are expensive to discover late. |
-| `documentation` | review 25 | Cheap to review, cheap to correct. |
-| `research` | review 15 | You are reading the output anyway; that reading *is* the review. |
-| `planning` | review 40 | A plan gets discussed before it is acted on. |
+| `documentation` | review 25 | The estimate covers a short review. |
+| `research` | review 15 | Reading the findings counts as review. |
+| `planning` | review 40 | The team reviews the plan before starting work. |
 
 These amounts are static allocations, not observed expenses. Every successful evaluated
 arc of a configured job type receives the same costs. If actual review or handoff work
@@ -288,20 +236,13 @@ The costs apply only when the classifier records the exact job type
 a financial institution should derive its own amounts from observed review time, correction
 rates, case-management work and training expense.
 
-`interrupted` is absent because it is the terminal type for an arc cut short by a budget
-halt or a pivot. It is never `SUCCESS` and therefore never valued, so a `costs` entry would
-be dead configuration.
-
-Use defensible estimates. These are operator-supplied numbers; the skill invents no cost of
-its own. An approximate review-time estimate is better than an unconfigured job type that
-silently nets nothing.
+A budget halt or a change of direction can end an arc as `interrupted`. It never qualifies
+as `SUCCESS`, so there's no estimate to adjust.
 
 ## What it looks like end to end
 
-An agent fixes a null-pointer regression in the payment flow, runs the test suite green
-and the classifier records the arc as `bug_fix`, `SUCCESS`.
-
-The evaluator returns assumptions, not money:
+An agent fixes a null-pointer regression in the payment flow and runs the tests. They
+pass. The classifier records `bug_fix` and `SUCCESS`. The evaluator returns:
 
 ```json
 { "economic_mechanism": "labor_substitution",
@@ -313,9 +254,7 @@ The evaluator returns assumptions, not money:
   "confidence": 0.7 }
 ```
 
-Both assumptions are inside the ceilings, so the assessment is accepted.
-
-The arithmetic:
+Both assumptions fall within the configured limits.
 
 | | |
 |---|---|
@@ -325,7 +264,9 @@ The arithmetic:
 | `net_value` | `$285.00` |
 | Ships as `--outcome-value` | `$280.50`, the low bound rather than the midpoint |
 
-On the wire, alongside the job's outcome:
+The example below shows the earlier wire calculation. Its `net` of 285.0 is the local
+`net_value`. The current reporter subtracts $45 from the reported $280.50, so the
+`value.net` you should expect is **$235.50**.
 
 ```json
 {"schema_version":2,"source":"hermes","status":"reportable","session":"sess-1",
@@ -339,15 +280,13 @@ On the wire, alongside the job's outcome:
               "versions":{"prompt":1,"taxonomy":1,"policy":1,"evaluator":"v1"}}}
 ```
 
-The `costs` group says that two categories were counted (`subtracted`), one was a real zero
-(`known_zero`), two were never configured (`not_counted`) and metered AI cost was omitted
-because Revenium already has it (`ai_cost`). The group makes the partial subtraction
-explicit. `basis.evidence` says who priced the value (here the model's own estimate), and
-`basis.hours_saved` and `basis.hourly_rate` are always the model's assumptions.
+`subtracted` includes review and handoff. `known_zero` identifies handoff as free.
+`not_counted` lists the two unknown costs. Revenium meters AI cost separately (`ai_cost`).
+`basis.evidence` identifies this as a model estimate. The assumptions appear in
+`basis.hours_saved` and `basis.hourly_rate`.
 
-On the Revenium side, that `$280.50` is combined with the job's metered AI cost, typically
-cents for an arc like this, to produce the displayed ratio. It is an estimated ROI under stated assumptions
-and the assumptions rode along in the same payload.
+Without a per-unit pricing rule, Revenium uses `$280.50` and the metered AI cost to
+calculate estimated ROI under stated assumptions.
 
 The next cron stage also appends four Outcome timeline entries for this job:
 `estimated_value: 330`, `hours_saved: 1.5`, `assessment_confidence: 0.7` and the job
@@ -357,11 +296,9 @@ the Outcome timeline entries.
 
 ## Rolling it out
 
-Use all three stages in order.
-
-1. Local only. Set `enabled: true` and leave `experimentalReportEstimates` off. Estimates
-are computed and written to disk; no figure reaches Revenium. Let it run for a week, then read
-the records:
+1. Set `enabled: true` and leave `experimentalReportEstimates` off for a week. The model
+still receives transcript data. The estimate stays on disk, though Revenium can still
+receive costs and provenance. Inspect the records:
 
 ```bash
 # how many jobs have an assessment
@@ -376,30 +313,26 @@ done
 Process one file at a time because `tail -1` over a glob interleaves `==>` filename headers
 and passes several documents to a parser that reads one.
 
-Check whether the values are plausible and whether the evaluator declines trivial work. An
-evaluator that prices *everything* is misconfigured or overestimating.
+Check the hours and rates against comparable work. If the evaluator prices even trivial
+jobs, review those transcripts before reporting estimates.
 
-2. Tune. Adjust `maxLoadedRate` to your real loaded cost, tighten `maxHoursSaved` if
-estimates run long and fill in `costs` for the job types you see. Check which
-you're getting:
+2. Set `maxLoadedRate` using your loaded cost. Tighten `maxHoursSaved` if estimates run
+long. Use the taxonomy to identify job types that need entries in `costs`:
 
 ```bash
 cat ~/.hermes/state/revenium/job-taxonomy.json | python3 -c "import json,sys;print(*json.load(sys.stdin)['labels'],sep='\n')"
 ```
 
-3. Report. Set `experimentalReportEstimates: true` and `reportModelEstimates: true`. Values
-now reach Revenium. `experimentalReportEstimates` alone reports only customer-configured or
-measured values, never this evaluator's estimates.
+3. Set `experimentalReportEstimates: true` and `reportModelEstimates: true` to report
+eligible model estimates. The first switch alone withholds `MODEL_ESTIMATED` values.
 
-Verify the switch took at any stage:
+Check the active profile at each stage:
 
 ```bash
 bash ~/.hermes/skills/revenium/scripts/diagnose.sh
 ```
 
-Section 9 prints `enabled=` and `evaluator=` per profile. On a multi-profile host, check the
-profile you meant to configure. Editing the wrong one is the most common way this silently
-does nothing.
+Section 9 prints `enabled=` and `evaluator=` for each profile. Check the one you edited.
 
 ## Declaring a job type's baseline and overhead
 
@@ -418,34 +351,28 @@ bash ~/.hermes/skills/revenium/scripts/declare-baseline.sh research \
   --evidence-url https://example.com/time-study --overhead-per-unit 4 --dry-run
 ```
 
-The suggestions are medians of the evaluator's own estimates for that job type (hours
-saved and loaded rate, latest assessment per job). They are printed, never applied:
-a baseline is permanent and its provenance (`CUSTOMER_DECLARED`, `MEASURED`,
-`SIGNED_OFF`) says a person stands behind the numbers, which a model estimate cannot.
-`--provenance` is therefore required.
+The script calculates median hours saved and loaded rate for the job type using the
+latest assessment for each job. It prints these estimates but never applies them. A person
+must supply `--provenance` (`CUSTOMER_DECLARED`, `MEASURED` or `SIGNED_OFF`) for a permanent
+baseline.
 
-A baseline can't be amended or deleted. The script refuses a repeat of values it has
-already appended (its own ledger, `revenium-baselines.ledger`) or that the version in
-force already declares; `--force` overrides both. The overhead is written by reading
-the whole economics contract and sending it back with only the two overhead keys
-changed. The type needs a contract first; the cron declares one the first time a
-reportable job of that type is appended.
+You can't amend or delete a baseline. The script checks its ledger
+(`revenium-baselines.ledger`) and the active version for duplicate values. It refuses
+a repeat unless you use `--force`. To set overhead, it reads the entire economics contract
+and writes it back with only the two overhead keys changed. The contract must exist first.
+Cron creates it when it first appends a reportable job of that type.
 
-Value per unit is not offered. A per-unit rate makes Revenium compute every job's
-value as rate x units and ignore the reported value. An operator's existing rule is
-kept, and the read-only report warns when one is set. The quality guardrail has no
-CLI command yet.
+The script doesn't set value per unit. With a per-unit rate, Revenium uses rate x units
+and ignores the reported job value. The script preserves existing rules and warns about
+them in the read-only report. The CLI has no quality guardrail command yet.
 
 ## Two things people get wrong
 
-Nesting `boundaries` inside `llmOutcomeEvaluation`. The advanced `boundaries` block is a
-top-level key of `config.json`, a sibling of `llmOutcomeEvaluation`, not a member of it.
-Misplace it and it resolves to nothing, silently, with everything falling back to the
-built-in implementations. Most teams never need this block at all.
+Put `boundaries` at the top level of `config.json`, alongside `llmOutcomeEvaluation`.
+If you nest it inside `llmOutcomeEvaluation`, the resolver silently uses the built-ins.
 
-Assuming a stale plugin is current. Value estimation runs inside the classifier
-plugin and on a multi-profile host plugins are installed per profile. "Installed"
-does not imply "current". Run `plugin-status.sh` after any upgrade.
+Run `plugin-status.sh` after an upgrade. Each profile has its own classifier plugin,
+so one profile can still be running an older version.
 
 ## Where to go next
 

@@ -2,13 +2,9 @@
 
 [← Documentation index](README.md)
 
-A Hermes profile is a separate Hermes home under `~/.hermes/profiles/<name>/`; the default
-profile uses `~/.hermes/` directly. Every command in these docs applies to one home and
-the default home is not a superset of the others. An unnamed profile gets no plugin,
-hooks or cron and meters nothing. The default profile can keep working, making the host
-appear healthy.
-
-To wire a fleet, name the profiles:
+Installing the plugin, hooks and cron under `~/.hermes/` meters only the default
+profile. Each named profile needs its own installation under
+`~/.hermes/profiles/<name>/`. Choose all profiles or list the ones to meter:
 
 ```bash
 bash ~/.hermes/skills/revenium/scripts/install.sh --all-profiles
@@ -16,45 +12,39 @@ bash ~/.hermes/skills/revenium/scripts/install.sh --all-profiles
 bash ~/.hermes/skills/revenium/scripts/install.sh --profile gtm --profile qa
 ```
 
-This installs the plugin, hooks and cron in each profile home.
+Revenium separates spend by AGENT. `REVENIUM_AGENT_NAME` defaults to `Hermes-<profile>`
+for named profiles and `Hermes` for the default profile.
 
-Each profile gets a distinct AGENT. `REVENIUM_AGENT_NAME` defaults to `Hermes-<profile>`; the default
-profile stays `Hermes`. Revenium then separates spend per agent.
+Use `organizationName` for a company or product (for example, `tableforone`), never an
+agent. Completions, tool events and `jobs create` use the same ORGANIZATION so each job
+and its transactions share that attribution. Pass `--organization-name <name>` to
+`install.sh` or `setup-guardrails.sh` to set it non-interactively. Each profile's
+`config.json` retains the value even with `--skip-guardrails`.
 
-This is the AGENT dimension, not the ORGANIZATION dimension. `organizationName` names a
-company or product (`tableforone`, say) and is threaded through completions, tool-events
-and `jobs create` alike, so a job and its transactions share one org. Never set it to an
-agent name. Set it non-interactively with `--organization-name <name>` on `install.sh` or
-`setup-guardrails.sh`; it persists to each profile's `config.json` even under
-`--skip-guardrails`.
+The crontab marker `# hermes-revenium-metering-<profile>` keeps a new installation from
+overwriting another profile's entry. The installer reconciles entries left by a
+`~/.hermes` reset. `uninstall-cron.sh` removes every profile's entry.
 
-Each profile gets a unique crontab marker, `# hermes-revenium-metering-<profile>`, so another profile
-install never clobbers the first. `uninstall-cron.sh` removes every profile's line and
-lines orphaned by a `~/.hermes` reset are reconciled automatically.
+Headless gateways never display the hook approval prompt. Fleet installs run
+`install-hooks.sh --auto-accept` to set `hooks_auto_accept: true` so the hooks can run.
+For a shadow or metering-only profile, use `install-hooks.sh --metering-only` to
+register only the observer.
 
-Fleet installs set `hooks_auto_accept: true`. A headless profile gateway never shows the hook-approval
-prompt, so without this the hooks stay inert forever. Fleet installs set it automatically
-via `install-hooks.sh --auto-accept`. For a shadow or metering-only profile, register just
-the observer with `install-hooks.sh --metering-only`.
-
-You can also set one shared SQUAD identity. Set `REVENIUM_SQUAD_NAME` to group every
-profile's completions under a single squad name, distinct from the per-profile AGENT. See
-[`references/setup.md`](../skills/revenium/references/setup.md) → *Squad grouping across
-the fleet* for the resolution order and the recipe.
+Set `REVENIUM_SQUAD_NAME` to group completions across profiles under one SQUAD without
+changing each profile's AGENT. See *Squad grouping across the fleet* in
+[`references/setup.md`](../skills/revenium/references/setup.md) for the resolution
+order.
 
 ## Per-profile facts that bite
 
-These problems can make an active installation appear healthy.
-
 ### The process serving the profile must restart before its plugin loads — and it is often not the gateway
 
-Plugin discovery is per-profile and the classifier is *copied* into
-`~/.hermes/profiles/<name>/plugins/`. Whatever process serves that profile keeps running
-the code it started with. Until it restarts, the profile meters normally and classifies
-nothing: no markers, no jobs, `traceType: uncategorized`, no tool-events and no error
-anywhere.
+Hermes discovers plugins separately for each profile. The installer copies the
+classifier to `~/.hermes/profiles/<name>/plugins/`, but the running process keeps its
+original code. Completion metering can continue without errors while you see
+`traceType: uncategorized` and no markers, jobs or tool events.
 
-Find the real owner before restarting anything:
+Identify the process serving the profile before you restart it:
 
 ```bash
 ps -axo pid,lstart,command | grep -E 'hermes.*(serve|gateway run)' | grep -v grep
@@ -62,19 +52,17 @@ ps -axo pid,lstart,command | grep -E 'hermes.*(serve|gateway run)' | grep -v gre
 
 - `gateway run` → `hermes gateway restart` (or `hermes-gateways restart`). Check its
   `HERMES_HOME` first: on a desktop host it commonly serves only the default home and
-  touches no profile at all.
+  leaves named profiles untouched.
 - `--profile <name> serve` → spawned by the Hermes desktop app. Quit and reopen the app;
-  restarting the gateway does nothing for these. Seen live: a nine-day-old `serve` process
-  still answering requests while a freshly restarted gateway sat beside it classifying
-  nothing.
+  restarting the gateway won't reload the classifier in these processes.
 
-`install.sh` restarts the gateway, but it does not restart desktop-managed serve
+`install.sh` tries to restart the gateway, but it does not restart desktop-managed `serve`
 processes.
 
 ### "Registered" is not "loaded"
 
-`plugin-status.sh` reports registration as recorded in `config.yaml`. That a plugin is
-listed says nothing about whether the live gateway loaded it. Confirm with markers.
+`plugin-status.sh` checks registration in `config.yaml`. Look for new markers from the
+profile to confirm that the running process loaded the classifier.
 
 ### Upgrades must name the profiles again
 
@@ -83,8 +71,8 @@ omits the flag leaves every profile on the old plugin. See [Upgrading](upgrading
 
 ### Fleet mode never prompts, so it skips guardrail creation
 
-Unless you pass both `--hard-limit` and `--period`, each profile is wired for metering
-with no budget rule. The installer says so at the end.
+Pass both `--hard-limit` and `--period` to create budget rules. Otherwise the installer
+sets up metering and reports at the end that it skipped rule creation.
 
 ### Dashboards must filter on the per-profile agent
 
@@ -100,21 +88,19 @@ Ledgers, markers, `config.json` and `guardrail-status.json` all live under
 bash ~/.hermes/skills/revenium/scripts/diagnose.sh --profile ent
 ```
 
-With no flag, `diagnose.sh` reads the default profile. Reading the wrong home can make an
-active metering setup appear inactive. Its last section lists every profile's ledger size
-and last cron run, which identifies profiles that have stopped reporting.
+Without a flag, `diagnose.sh` checks the default profile. If a profile looks inactive,
+check the last section for its ledger size and last cron run.
 
 ## Deployment modes
 
-Both modes work. One process per profile is the simpler case. The multiplexed single
-gateway (`gateway.multiplex_profiles: true`) also works: the classifier resolves the
-owning profile's home, `state.db` and markers per session from the `agent:<profile>:…`
-namespace.
+You can run one process per profile or share a gateway
+(`gateway.multiplex_profiles: true`). With a shared gateway, the classifier resolves the home, `state.db` and markers
+for each session. It checks the session's `profile_name` first and falls back to the
+`agent:<profile>:…` namespace when the lookup gives no answer.
 
-Either way, size `REVENIUM_CRON_SETTLE_SECONDS` (default 600s) above worst-case
-job-inference latency. Metering a session before its marker lands orphans that completion
-from its job permanently.
+Set `REVENIUM_CRON_SETTLE_SECONDS` (default 600s) above the longest time job inference
+can take. Once you report a completion without a job marker, you can't link it later.
 
-The full operational guide is
+For the full procedure, see
 [`references/setup.md`](../skills/revenium/references/setup.md) → *Multi-profile / fleet
 installs*.

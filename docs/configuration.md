@@ -2,10 +2,9 @@
 
 [← Documentation index](README.md)
 
-Configuration uses two separate files. Skill settings are in
-`~/.hermes/state/revenium/config.json`. Revenium credentials are in
-`~/.config/revenium/config.yaml`, written by `revenium config set`; the skill never reads
-or writes that file itself.
+Keep skill settings in `~/.hermes/state/revenium/config.json`. Use `revenium config set`
+to store credentials in `~/.config/revenium/config.yaml`. The Revenium CLI manages that
+file. The skill never reads or writes it directly.
 
 ## `config.json`
 
@@ -21,12 +20,12 @@ or writes that file itself.
 
 | Field | Required | Purpose |
 |---|---|---|
-| `ruleIds` | yes | The `revenium guardrails budget-rules` ruleIds this install owns. Written by `setup-guardrails.sh` or on the first cron tick when upgrading a legacy install. |
-| `organizationName` | no | Passed as `--organization-name` on metered transactions, for Revenium attribution. |
+| `ruleIds` | yes | IDs of the rules this installation manages through `revenium guardrails budget-rules`. `setup-guardrails.sh` writes them on setup. Cron writes them on the first tick of a legacy upgrade. |
+| `organizationName` | no | The reporter passes `--organization-name` to attribute transactions to an organization. |
 | `autonomousMode` | no | When `true`, a blocked rule halts the agent and sends a notification. |
 | `notifyChannel` | autonomous only | Hermes messaging channel for halt notifications: `slack`, `discord`. |
 | `notifyTarget` | autonomous only | Channel-specific target: `channel:<id>`, `user:<id>`, `@username`. |
-| `auxMetering` | no | Set to the string `"disabled"` to stand down the auxiliary-usage metering pass. `REVENIUM_AUX_METERING` in the environment takes precedence when both are set. |
+| `auxMetering` | no | Set this to the string `"disabled"` to stop auxiliary usage metering. The environment variable `REVENIUM_AUX_METERING` takes precedence. |
 
 An upgraded host keeps its legacy `alertId` field, but nothing reads it. See
 [Guardrails migration](migration-guardrails.md).
@@ -53,43 +52,42 @@ An upgraded host keeps its legacy `alertId` field, but nothing reads it. See
 
 | Field | Required | Purpose |
 |---|---|---|
-| `enabled` | no | Must be a literal JSON boolean `true`: the string `"true"`, the integer `1` and any other truthy value all leave the feature off. `false` or absent (the default) meters exactly as before. |
+| `enabled` | no | Only the literal JSON boolean `true` enables evaluation. The string `"true"`, the integer `1` and other truthy values leave it off. If `false` or absent (the default), metering continues unchanged. |
 | `evaluator` | no | Which registered evaluator to use. Defaults to `"llm"`. |
-| `currency`, `maxHoursSaved`, `maxLoadedRate` | no | Bounds on the estimate. See the full schema for defaults and behaviour when exceeded. |
-| `experimentalReportEstimates` | no | Must be a literal JSON boolean `true`, same discipline as `enabled`. `false` or absent (the default) computes and records an estimate locally but withholds its value from Revenium: the outcome and provenance still report, the number does not (`reportability_status: "candidate"`). `true` ships the value too (`reportability_status: "reportable"`) when the record's evidence class is a reportable one. A naked-LLM estimate (`MODEL_ESTIMATED`) is not, unless `reportModelEstimates` is also `true`. |
-| `reportModelEstimates` | no | Must be a literal JSON boolean `true`. With `experimentalReportEstimates: true`, reports model estimates' values too: the only value an install has without a rate card, revenue card or confirmation. `revenium jobs roi` will show them with the same weight as a measurement. |
-| `studyId`, `studyVersion` | no | Name an impact study (EGV-12/EGV-13) this install's job assessments reference: a non-empty string id paired with an integer version >= 1, all-or-none (configure one without the other and neither is recorded). Recorded on every assessment; referencing a study never changes that assessment's own `evidence_class`. |
-| `costs` | no | An object keyed by job type, each value an object of non-AI cost categories (`human_review`, `rework_or_error`, `handoff`, `training_or_change`) that subtract from `estimated_value` into a `net_value`. No fleet-wide default: an unconfigured job type nets nothing. Run `costs-status.sh` to list classified job types that have no configured costs. A supplied `0` and an absent category are different and both explicit in the record; see the full schema. |
+| `currency`, `maxHoursSaved`, `maxLoadedRate` | no | Bounds on the estimate. See the full schema for defaults and behavior when exceeded. |
+| `experimentalReportEstimates` | no | When evaluation is enabled, leave this unset (the default) or set it to `false` to keep the estimated value local (`reportability_status: "candidate"`). Revenium still receives the outcome and provenance. The literal JSON boolean `true` also sends the value for eligible evidence classes (`reportability_status: "reportable"`). A model estimate (`MODEL_ESTIMATED`) also requires `reportModelEstimates` to be `true`. |
+| `reportModelEstimates` | no | Set this to the literal JSON boolean `true` together with `experimentalReportEstimates: true` to report model estimates. Without a rate card, revenue card or confirmation, these are the only estimates available. `revenium jobs roi` gives them the same weight as measurements. |
+| `studyId`, `studyVersion` | no | To reference an impact study (EGV-12/EGV-13) on every assessment, supply a nonempty string ID and an integer version >= 1. If either is missing, the skill records neither. A study reference never changes the assessment's `evidence_class`. |
+| `costs` | no | For each job type, supply an object of non-AI costs (`human_review`, `rework_or_error`, `handoff`, `training_or_change`). The skill subtracts them from `estimated_value` to calculate `net_value`. It records an explicit `0` differently from a missing category. No fleet-wide default applies. Job types without configured costs get no net value. Run `costs-status.sh` to list those classified job types. See the full schema for details. |
 
-This produces an unverified model estimate. See
-[How it works](how-it-works.md#llm-outcome-value-evaluation-experimental) for what that
-means and how Revenium combines it with metered cost into a displayed ROI.
-[Job value and ROI](value-and-roi.md) provides the complete reference: the evaluator,
-abstention vocabulary, the derivation, the records, the wire shape and troubleshooting.
-[Job value: a practical overview](value-overview.md) is the short version, with an annotated
-worked configuration for a software engineering team.
+The LLM produces an unverified model estimate. [How it works](how-it-works.md#llm-outcome-value-evaluation-experimental)
+explains how Revenium combines that estimate with metered cost to display ROI.
+[Job value and ROI](value-and-roi.md) explains when the evaluator abstains, how it
+calculates value and what it records and sends. It also covers troubleshooting.
+[Job value: a practical overview](value-overview.md) walks through a software engineering
+team's configuration.
 
-The full schema documents `net_value`, cost coverage, the six `economic_mechanism` values
-and why the skill never emits an ROI ratio. It is in
-[`references/config-schema.md`](../skills/revenium/references/config-schema.md).
+[`references/config-schema.md`](../skills/revenium/references/config-schema.md)
+documents `net_value`, cost coverage, the six `economic_mechanism` values and why the
+skill never reports an ROI ratio.
 
 ### Opt-in surfaces and how they compose (D-09, EGV-23)
 
-The experimental outcome-evaluation feature has six independent settings:
+To calculate an estimate without sending its value to Revenium, enable evaluation
+and leave estimate reporting off. Revenium still receives the outcome and provenance.
 
 | Surface | Governs |
 |---|---|
 | `enabled` | Whether evaluation happens at all. |
-| `experimentalReportEstimates` | Whether a computed value is *reportable* to Revenium: independent of `enabled`, because a value can be computed and withheld from the wire. |
-| `reportModelEstimates` | Whether a model estimate's value may be reported at all. Effective only with `experimentalReportEstimates`. |
+| `experimentalReportEstimates` | Whether Revenium may receive the calculated value. |
+| `reportModelEstimates` | Whether to report model estimates. Requires `experimentalReportEstimates`. |
 | `boundaries` | Which registered implementation serves each pluggable contract (classification, valuation, evidence). |
-| `costs` | Operator-supplied inputs that net against a computed estimate. |
+| `costs` | Which non-AI costs to subtract from the estimate. |
 | `studyId` / `studyVersion` | Reference an impact study; referencing one never changes an assessment's own evidence class. |
 
-There is no master flag. Adding one would create a second way to disable metering and mix
-fail-open enrichment with deterministic budget enforcement, which EGV-22 forbids. The
-settings will not be renamed because `enabled` and `experimentalReportEstimates` are
-already used in live installs.
+Metering and deterministic budget enforcement can continue if evaluation fails (EGV-22).
+For compatibility, existing installations keep the same field names: `enabled`
+and `experimentalReportEstimates`.
 
 ### Pluggable boundaries (experimental)
 
@@ -103,33 +101,26 @@ already used in live installs.
 }
 ```
 
-`boundaries` is a top-level key of `config.json` and a sibling of `llmOutcomeEvaluation`.
-The JSON above is the whole file's shape, not a fragment to paste inside the
-`llmOutcomeEvaluation` object. It is one of that feature's five opt-in *surfaces*
-conceptually, but it is not one of its members structurally. Nesting it is silent: the
-resolver reads the top level and a `boundaries` object it does not find is
-indistinguishable from one that was never configured.
+Put `boundaries` at the top level of `config.json`, alongside `llmOutcomeEvaluation`. If
+you nest it inside `llmOutcomeEvaluation`, the resolver silently uses the defaults.
 
-Phase 45 (EGV-01) turned six points inside the classifier plugin into named, pluggable
-contracts, each backed by its own registry. `boundaries` selects a non-built-in
-implementation for one of them, by the name it registered under: `classification` covers
-both turn-level task-type labelling and job/arc inference as one contract; `valuation` and
-`evidence` are separate boundaries. The object, any one of its members, an empty value or a
-name that resolves to nothing all fall back to the built-in implementation and change
-nothing else. A typo here falls back to current behaviour and never stops classification.
+The classifier plugin has six contracts, each with its own registry (EGV-01). Use
+`boundaries` to select registered implementations by name. `classification` handles both
+task labels for individual turns and job inference across turns. `valuation` and
+`evidence` have separate registries. If you omit the object or a field, leave a name
+empty or mistype it, the resolver uses the built-in implementation for that contract.
+Classification continues.
 
-`llmOutcomeEvaluation.evaluator` above stays the selector for the output/outcome-assessment
-boundary and is deliberately not part of this object, because moving it would be a breaking
-config change for every install that already sets it.
+Keep the output and outcome assessment selector at `llmOutcomeEvaluation.evaluator` for
+compatibility with existing configurations.
 
 The full schema, including the shipped non-LLM classifier fixture, is in
 [`references/config-schema.md`](../skills/revenium/references/config-schema.md).
 
 ## Environment variables
 
-Every value below has a default in `scripts/common.sh`. The cron reads overrides from
-an optional env file at
-`~/.hermes/state/revenium/env`, sourced at the start of each tick.
+`scripts/common.sh` defines the defaults below. At the start of each tick, cron sources
+`~/.hermes/state/revenium/env` if it exists.
 
 ### Identity
 
@@ -138,19 +129,19 @@ an optional env file at
 | `REVENIUM_AGENT_NAME` | `Hermes` | The AGENT dimension. Fleet installs set `Hermes-<profile>` per profile. |
 | `REVENIUM_SQUAD_NAME` | *(empty)* | The SQUAD dimension, meant to span agents. The empty default preserves backward compatibility. |
 
-`organizationName` is neither of these. It names a company or product and conflating it
-with an agent name is a common enough mistake that the installer warns about it.
+Use `organizationName` for a company or product. The installer warns if you use an agent
+name instead.
 
 ### Model aliases
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `REVENIUM_MODEL_ALIASES` | *(empty)* | Comma-separated `alias=provider/model` pairs, e.g. `model-default=anthropic/claude-sonnet-5-5`. A completion whose model matches an alias (case-insensitively) ships the target's model as `--model` and its `provider/` prefix as `--provider`; without a prefix the provider is inferred from the target's name. `--model-source` still carries the provider Hermes recorded. A malformed pair, including a target with an empty side of its `/`, is ignored. |
+| `REVENIUM_MODEL_ALIASES` | *(empty)* | Supply comma-separated `alias=provider/model` pairs such as `model-default=anthropic/claude-sonnet-5-5`. The reporter matches aliases case-insensitively and sends the target model as `--model`. It uses the `provider/` prefix for `--provider` or infers the provider from the target name if you omit the prefix. `--model-source` retains the provider Hermes recorded. The reporter ignores malformed pairs, including targets with an empty value on either side of `/`. |
 
-Set it when Hermes reaches its model through a gateway that serves an alias, such as LiteLLM's
-`model-default`. Hermes then records the alias as the model and `custom` as the provider and
-Revenium cannot price either. The map is static: change it when the gateway's alias moves to a
-different model. Completions already shipped keep the name they shipped with.
+If a gateway such as LiteLLM serves `model-default`, Hermes records the alias as the
+model and `custom` as the provider. Revenium can't price that combination. Update the
+alias mapping whenever the gateway changes the underlying model. Previously reported
+completions keep their original names.
 
 ### Paths
 
@@ -163,10 +154,10 @@ different model. Completions already shipped keep the name they shipped with.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `REVENIUM_CRON_SETTLE_SECONDS` | `600` | How long to wait for a session's classification before metering it anyway, counted from the session start. Must exceed worst-case job-inference latency: metering early orphans the completion from its job permanently. A session that is still running with no classification yet is held past this window; see `REVENIUM_UNCLASSIFIED_MAX_HOLD_SECONDS`. |
-| `REVENIUM_UNCLASSIFIED_MAX_HOLD_SECONDS` | `7200` | The longest a session that is still running (or ended less than the settle window ago) and has no classifier marker yet is held back from metering, counted from the session start. The classifier fires at the end of a session's first turn, so without this a turn longer than `REVENIUM_CRON_SETTLE_SECONDS` was shipped unlinked from its job while it was still running. The price is budget visibility: spend from such a turn reaches Revenium when the turn ends, or at this cap, instead of after 10 minutes, so a budget rule cannot halt it mid-flight. The same cap also bounds how long a **subagent's** spend waits for its root session's job marker (counted from the root's start): a subagent ends, and is classified, well before its root's turn ends and the root's job is written, and a shipped completion can never be linked to a job afterwards, so without the wait most delegated work shipped unlinked and job cost omitted it. The price is the same: a subagent's spend reaches Revenium when the root's job marker lands, not when the subagent ends. Applies only while a healthy classifier plugin is registered, so a metering-only install keeps its timing. Past the cap the session ships unlinked, as before. `0` turns both holds off. |
-| `REVENIUM_JOBS_STALE_SECONDS` | `600` | When an open job arc is considered stale. Also bounds three job-link guards: how long a subagent's completions wait for their root job's create before shipping without the job link, how recently a job may have closed for an auxiliary row to still link to it, and how recently it may have closed for a later turn of a classified session (a carried row) to still link to it once that session has ended. |
-| `REVENIUM_OPEN_SESSION_MAX_IDLE_SECONDS` | `86400` | How long a `CANCELLED` job outcome is held back while its session is still open (`ended_at` unset). `CANCELLED` is the classifier's "uncertain" verdict, so it is not reported mid-session. After this much idle time (from `last_activity_at` when Hermes records it, otherwise from the session start) the session counts as abandoned and the outcome is reported. `0` turns the hold off. Also how long after a job's outcome a later turn of a still-open classified session (a carried row) may link to that job; with `0`, or below `REVENIUM_JOBS_STALE_SECONDS`, the stale bound applies. |
+| `REVENIUM_CRON_SETTLE_SECONDS` | `600` | Seconds from session start to wait for classification. Set this above the longest expected job inference time. Once cron reports a completion without a job link, it can never add one. For running sessions without a marker, see `REVENIUM_UNCLASSIFIED_MAX_HOLD_SECONDS`. |
+| `REVENIUM_UNCLASSIFIED_MAX_HOLD_SECONDS` | `7200` | With a healthy registered classifier, cron waits longer for a marker if the session is running or ended less than one settle window ago. The cap starts at session start. The classifier runs at the end of the first turn, so a long turn can exceed `REVENIUM_CRON_SETTLE_SECONDS`. Until the turn ends or the cap expires, budget rules cannot halt the turn based on that unreported spend. Cron also holds a subagent's spend until the root job marker arrives or the same cap expires, measured from the root session's start. That delay lets cron include delegated work in the job cost even if the subagent finishes first. At the cap, cron reports usage without the missing link. `0` disables both holds. Metering-only installations keep their usual timing. |
+| `REVENIUM_JOBS_STALE_SECONDS` | `600` | Seconds before an open job becomes stale. This also limits how long subagent completions wait for root job creation before reporting without a link. After a job closes, the same window limits links from auxiliary rows and later turns of a classified session (carried rows) once the session ends. |
+| `REVENIUM_OPEN_SESSION_MAX_IDLE_SECONDS` | `86400` | While `ended_at` is unset, cron holds a `CANCELLED` outcome because the classifier uses it for uncertain results. After this many idle seconds, cron treats the session as abandoned and reports the outcome. Idle time starts at `last_activity_at` if present, otherwise at session start. `0` disables the hold. For an open classified session, this setting also limits how long after a job outcome a later turn (carried row) can link to the job. That window never falls below `REVENIUM_JOBS_STALE_SECONDS`, even at `0`. |
 | `REVENIUM_MARKER_RETENTION_DAYS` | `30` | Age at which `prune-markers.sh` will remove a marker file. |
 | `REVENIUM_CRON_LOOP_COUNT` | `1` | Iterations per cron tick, for sub-minute cadence. `install-cron.sh --interval-seconds` sets this. |
 | `REVENIUM_CRON_LOOP_SLEEP_SECONDS` | `0` | Pause between those iterations. |
@@ -175,9 +166,9 @@ different model. Completions already shipped keep the name they shipped with.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `REVENIUM_EVENT_METERING_MODE` | `shadow` | `shadow` computes rows without shipping them; `live` ships them. |
-| `REVENIUM_LEGACY_COMPLETIONS` | `enabled` | `enabled` keeps the delta reporter billing; `disabled` stands it down. |
-| `REVENIUM_DRAIN_STALE_SECONDS` | `604800` | When an open session counts as drained. Sets the floor on cutover convergence. See [How it works](how-it-works.md#event-driven-metering-the-v15-path). |
+| `REVENIUM_EVENT_METERING_MODE` | `shadow` | `shadow` computes rows locally. `live` sends them to Revenium. |
+| `REVENIUM_LEGACY_COMPLETIONS` | `enabled` | `enabled` keeps the delta reporter billing; `disabled` stops it. |
+| `REVENIUM_DRAIN_STALE_SECONDS` | `604800` | When an open session counts as drained. Sets the minimum wait for cutover. See [How it works](how-it-works.md#event-driven-metering-the-v15-path). |
 
 Setting `MODE=live` by itself does not cut over. [Event metering](event-metering.md)
 explains why.
@@ -186,34 +177,32 @@ explains why.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `REVENIUM_AUX_METERING` | `enabled` | `enabled` meters Hermes' auxiliary LLM calls as their own `--operation-type AUX` completions; `disabled` ships none and writes no auxiliary ledger. |
+| `REVENIUM_AUX_METERING` | `enabled` | `enabled` meters Hermes' auxiliary LLM calls as their own `--operation-type AUX` completions; `disabled` sends none and writes no auxiliary ledger. |
 
-This is ON by default and is a permanent step-up in reported spend against unchanged
-traffic. The first tick after upgrading reports pre-upgrade accumulated history, because
-the counters are cumulative and the ledger starts empty. See
-[Auxiliary usage migration](migration-auxiliary-usage.md) for the measured size of the
-step-up and its caveat.
+Auxiliary metering defaults to on. Even with unchanged traffic, reported spend rises
+because it now includes auxiliary calls. The first tick also reports usage accumulated
+before the upgrade. The counters are cumulative and the new ledger starts empty. See
+[Auxiliary usage migration](migration-auxiliary-usage.md) for the measured increase and
+its limitations.
 
 ### Subscriber attribution
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `REVENIUM_SUBSCRIBER_EMAIL_MODE` | `plaintext` | `plaintext` ships an `email`-source actor's real address on `--subscriber-id`/`--subscriber-email`; `obfuscated` replaces it with an unsalted SHA-256 digest and omits `--subscriber-email` entirely. |
+| `REVENIUM_SUBSCRIBER_EMAIL_MODE` | `plaintext` | `plaintext` sends the address for the `email` source on `--subscriber-id`/`--subscriber-email`; `obfuscated` replaces it with an unsalted SHA-256 digest and omits `--subscriber-email` entirely. |
 
-This covers the `email` source only: a Slack member id or a webhook token ships
-verbatim in both modes, since obfuscating those would fight the separate procedure
-for mapping a shipped id back to a human. Flipping this setting on an install that
-has already metered fragments every email-source actor into two permanent,
-unamendable subscriber keys (the plaintext one on rows already sent, the hash on
-rows sent afterward); this is disclosed by a one-shot warning per install, not
-prevented. See [Subscriber attribution](subscriber-attribution.md) for the full
-record, including what the unsalted hash does and does not defend against.
+Both modes send Slack member IDs and webhook tokens verbatim so you can map them back to
+people. Only the `email` source changes. If you switch from plaintext to obfuscated
+after reporting usage, each email address gets two permanent subscriber keys. Earlier
+rows keep the address and later rows use the hash. You can't amend the earlier rows. The
+skill warns once per installation but doesn't block the change. See [Subscriber
+attribution](subscriber-attribution.md) for the limits of an unsalted hash.
 
 ### Outcome timeline metrics
 
-After the ordinary job-outcome report, cron can append the assessment's value, hours saved,
-confidence and completed-job count to the job's Outcome timeline. The stage runs only when
-the installed CLI advertises `jobs outcome-metrics`; older CLIs leave it as a no-op.
+After reporting a job outcome, cron can append the assessment's value, hours saved,
+confidence and completed-job count to the job's Outcome timeline. It skips this step
+unless the installed CLI advertises `jobs outcome-metrics`.
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -231,8 +220,8 @@ failure behavior and append limitations.
 | Variable | Default | Purpose |
 |---|---|---|
 | `REVENIUM_LOG_MAX_BYTES` | `52428800` | Size at which the metering log is truncated in place. |
-| `REVENIUM_LOG_KEEP_BYTES` | `2097152` | How much tail to keep when it is. |
-| `REVENIUM_PAGE_BATCH_SIZE` | `500` | Page size for paged Revenium CLI reads. |
+| `REVENIUM_LOG_KEEP_BYTES` | `2097152` | Bytes to retain from the end of the log after truncation. |
+| `REVENIUM_PAGE_BATCH_SIZE` | `500` | Records per page for Revenium CLI reads. |
 
 ### Credentials
 

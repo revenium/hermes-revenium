@@ -1,23 +1,19 @@
 # Migrating to Auxiliary Usage Metering (v1.5)
 
-This guide documents the Phase 55 upgrade that meters the auxiliary LLM calls
-Hermes makes around its main loop: compression, title generation,
-approval, vision, web extraction and session search. Before this upgrade, none
-of that spend was reported to Revenium or counted by any guardrail rule. After
-it, every auxiliary call ships as its own metered completion.
+With v1.5 (Phase 55), Revenium includes spend for compression, title generation,
+approval, vision, web extraction and session search. Hermes already made these
+auxiliary LLM calls. The reporter previously omitted them, so guardrail rules did
+not count them.
 
-Reported spend permanently increases for unchanged traffic because existing
-auxiliary spend becomes visible. A guardrail threshold tuned before this
-upgrade may trip earlier than it used to. Read this document before upgrading
-if you run autonomous-mode guardrails close to their limit.
+Expect higher reported spend for the same traffic. If you run autonomous guardrails
+close to their limit, check your thresholds before upgrading. The first cron tick
+can also apply months of previously unreported usage to the current window.
 
 ## What changed
 
-`hermes-report.sh` contained zero references to the Hermes `session_model_usage`
-table before this phase. It now reads that table on every cron tick, as a
-dedicated post-loop pass (`report_auxiliary_usage`) that runs after the
-main-loop completion pass and the agentic-jobs outcome stage. Six auxiliary
-call kinds are recognised, each with its own `aux_`-prefixed task-type label:
+On every cron tick, `hermes-report.sh` runs `report_auxiliary_usage` after main-loop
+completions and agentic job outcomes. It reads `session_model_usage` and maps six
+kinds of auxiliary work to `aux_` task labels:
 
 - `aux_approval`
 - `aux_title_generation`
@@ -26,40 +22,27 @@ call kinds are recognised, each with its own `aux_`-prefixed task-type label:
 - `aux_web_extract`
 - `aux_session_search`
 
-Each row in `session_model_usage` with a non-empty `task` column ships as its
-own `revenium meter completion` call, carrying `--operation-type AUX` and
-`--task-type aux_<label>`. A `session_model_usage.task` value with no matching
-label ships anyway, as `--task-type aux_unclassified`, so a future upstream
-addition never silently drops spend: it surfaces as one warn per distinct
-unrecognised value per install instead.
+For each `session_model_usage` row with a non-empty `task`, the reporter sends usage
+through `revenium meter completion` with `--operation-type AUX` and `--task-type aux_<label>`. Empty tasks mirror main-loop totals. Including them would count that
+spend twice.
 
-The same traffic now produces more rows and a higher reported total because
-the reporter includes previously unreported auxiliary spend.
+If Hermes adds a `session_model_usage.task` value the reporter does not recognize,
+the usage still ships as `--task-type aux_unclassified`. Each install logs one
+warning per distinct unknown value.
 
 ## The step-up, with its caveat
 
-Measured fleet-wide across ten production profiles' whole retained session
-history, dated 2026-08-15 (`docs/internal/auxiliary-usage-sizing.md`, which
-this section summarizes for the tracked record):
+Across the full retained history of ten production profiles, auxiliary calls
+accounted for **0.4598% of metered spend** and **0.1042% of metered tokens**
+(`docs/internal/auxiliary-usage-sizing.md`, 2026-08-15). The `approval` task alone
+accounted for 95.83% of auxiliary cost across the fleet.
 
-- **Fleet-wide auxiliary cost share: 0.4598%** of total metered spend.
-- **Fleet-wide auxiliary token share: 0.1042%** of total metered tokens.
-- Two per-profile outliers crossed the fleet figure by a wide margin:
-  `cfo` at 3.0634% and `playtester` at 2.0723%.
+Two profiles had much higher auxiliary cost shares: `cfo` at 3.0634% and
+`playtester` at 2.0723%. Both had near-zero denominators and are not representative.
+Total spend was $3.66 for `cfo` and $0.026 for `playtester`. A handful of `approval`
+calls accounted for most of the auxiliary cost on each profile.
 
-Both outliers have near-zero denominators and are not representative.
-`cfo`'s total spend across its whole retained history was $3.66; `playtester`'s
-was $0.026. On both profiles a handful of `approval` calls dominate the
-auxiliary figure, so a 3% or 2% share is an artifact of a tiny total, not a
-signal that auxiliary spend is typically that large a fraction of a profile's
-budget. Do not read either figure as an expected range for a normal-traffic
-install: the fleet-wide 0.4598% is the representative number and even that
-carries the same caveat in miniature (`approval` alone is 95.83% of all
-auxiliary cost fleet-wide).
-
-You can rerun this read-only measurement against your own `state.db` with the
-following three `sqlite3` `SELECT` statements. They do not write to any session
-database.
+Use these three read-only `sqlite3` `SELECT` statements to measure your own `state.db`:
 
 ```sql
 -- Total spend and tokens, same population hermes-report.sh already meters.
@@ -86,86 +69,53 @@ WHERE task != ''
 GROUP BY task;
 ```
 
-Compute your own number rather than assuming the fleet average applies to your
-install: a low-traffic install is exactly where an outlier like `cfo` or
-`playtester` can appear.
+Compare auxiliary cost and tokens with the corresponding totals. Check the breakdown
+by task before applying the fleet average to a low-traffic profile.
 
 ## The first tick is a catch-up, and here is why
 
-`session_model_usage`'s counters are cumulative (they accumulate for the
-lifetime of a session/model/provider/URL/mode/task identity) and the new
-`revenium-aux.ledger` starts empty on every install upgrading into this
-release. That combination means the first cron tick after upgrading reports
-each identity's entire accumulated auxiliary usage (potentially months of
-it) into the current guardrail window, exactly the same way the main-loop
-reporter has always behaved on a session it has never seen before (a
-zero-previous-total session ships its full cumulative total on first sight).
+`session_model_usage` keeps cumulative counters for each combination of session,
+model, provider, URL, mode and task. At upgrade, `revenium-aux.ledger` is empty. As
+with a new main-loop session, the reporter subtracts a previous total of zero. The
+first tick therefore reports the entire retained auxiliary history in the current
+guardrail window.
 
-This is previously unreported spend, not a duplicate. Planning rejected a
-ledger baseline that would discard observed spend on the first tick. As a
-result, a guardrail threshold near its hard limit may trip on the first tick
-after upgrade,
-because that tick's figure includes a one-time historical catch-up on top of
-ordinary current-window spend. Treat the first post-upgrade tick's auxiliary
-total as a one-time historical figure, not a new baseline for future ticks.
+That catch-up can trip a hard limit even if traffic has not changed. The usage was
+never reported before. Treating the existing counters as a starting balance would
+discard it. Use later ticks to estimate ongoing spend.
 
-The reporter also warns about this directly. The first successful auxiliary
-emission on an install fires a once-per-install `warn` line naming both the
-permanent step-up and this historical catch-up and pointing back to this
-document and the off switch below.
+On the first successful auxiliary emission, the reporter logs one `warn` line per
+install. It distinguishes the permanent increase from the historical catch-up and
+points to this guide and the off switch.
 
 ## Which rules count it, and which do not
 
-A freshly-created guardrail rule (via `setup-guardrails.sh`, with no explicit
-`--filter`) default-scopes to `--filter AGENT:IS:${REVENIUM_AGENT_NAME}`. Every
-auxiliary row ships with the same `--agent` value as its own session's
-main-loop completion, so the default rule counts auxiliary spend
-automatically, with no operator action required.
+Unless you specify a `--filter`, `setup-guardrails.sh` uses `--filter AGENT:IS:${REVENIUM_AGENT_NAME}`. The auxiliary row and the main-loop completion
+share the same `--agent`, so both match the default rule.
 
-Three scoping choices change that:
+- For `TASK_TYPE`, list the six `aux_*` labels and `aux_unclassified` if you want
+  to include all auxiliary usage. A filter on main-loop task types excludes it.
+- A `MODEL` rule matches the auxiliary call's model. A rule for your primary model
+  can miss auxiliary calls that run on a smaller or cheaper model.
+- For `PROVIDER`, the reporter now infers the provider from the model name when
+  `billing_provider` is `auto`. Previously, rules filtering on a provider name missed
+  those rows because the reporter sent `auto`. Both main-loop and auxiliary rows use
+  the same inference function. Revenium does not backfill previously ingested rows.
 
-- **A rule scoped on `TASK_TYPE`** does not count auxiliary rows unless the
-  operator explicitly adds the six `aux_*` labels (or `aux_unclassified`) to
-  that rule's filter. `TASK_TYPE`-scoped rules are opt-in for auxiliary spend
-  by construction: the `aux_` prefix exists specifically so this exclusion is
-  a deliberate choice rather than an accident.
-- **A rule scoped on `MODEL`** counts an auxiliary row only when the
-  auxiliary call ran on the scoped model. Auxiliary calls frequently
-  run on a smaller or cheaper model than the session's main-loop model, so a
-  `MODEL`-scoped rule built around your primary model will systematically
-  undercount (or miss entirely) the auxiliary spend running alongside it.
-- **A rule scoped on `PROVIDER`** now counts rows whose `billing_provider`
-  column is the literal string `auto`: this phase resolves `auto` through
-  model-name inference on both the main-loop and auxiliary emit paths, from
-  one shared function. Before this phase, a `billing_provider` of `auto`
-  reached the `PROVIDER` dimension as `auto` and was silently omitted by any
-  provider-scoped rule filtering on a real provider name. This resolution
-  is global (it changes provider-scoped counting for main-loop rows too, not
-  only auxiliary ones) and rows Revenium already ingested with `auto` are
-  not back-filled.
-
-The only filter operators this repo documents anywhere are `IS` and `IS_NOT`
-(`setup-guardrails.sh --help`). There is no supported way to match a whole
-label prefix or substring on `TASK_TYPE`: an operator who wants a rule to
-count every `aux_*` label must enumerate them.
+`setup-guardrails.sh --help` lists only `IS` and `IS_NOT`. Neither matches a prefix
+or substring on `TASK_TYPE`, so enumerate the `aux_*` labels.
 
 ## The limit on ROI-10, stated with the passes
 
-Guardrail counting occurs server-side: Revenium counts what it
-actually ingested, filtered through the rule's own scope, against the
-currently-billed window. This phase proves, locally and repeatably, that an
-auxiliary row is *emitted* carrying the same scope-bearing dimensions as its
-own session's main-loop completion: `--agent`, `--organization-name`,
-`--environment`, `--trace-id`, `--trace-type`, the three squad flags and
-`--agentic-job-id` all match; `MODEL` and `PROVIDER` are the row's own facts
-(named above); `TASK_TYPE` and `OPERATION_TYPE` diverge by design.
+Revenium applies each rule to ingested usage in the current billing window. Local
+tests compare the auxiliary row with its main-loop completion before ingestion. They
+match on `--agent`, `--organization-name`, `--environment`, `--trace-id`,
+`--trace-type`, the three squad flags and `--agentic-job-id`. Each row uses its own
+`MODEL` and `PROVIDER`. `TASK_TYPE` and `OPERATION_TYPE` differ by design.
 
-This phase does not observe the Revenium-side counter moving. Confirmation that
-a real tenant's guardrail evaluation increases by an
-auxiliary row's metered amount once ingested inside a rule's scope: is
-Phase 56's, against a real tenant. Stated here, in the same place as the
-passes, rather than left as a silent gap: the local proof establishes *scope
-match at emission*; the server-side *counting* half is confirmed live later.
+This phase does not observe the Revenium-side counter. The Phase 56 live tenant
+check compares the increase in that counter with the metered amount after Revenium
+ingests a matching auxiliary row.
 
 ## Switching it off
 
@@ -179,51 +129,39 @@ With auxiliary metering disabled:
 - No `revenium-aux.ledger` is written.
 - Main-loop metering is byte-identical to what it was before this upgrade.
 
-An install whose Hermes build predates the `session_model_usage` table is
-byte-identical by construction: the auxiliary pass detects the table's
-absence via a read-only `sqlite_master` probe, logs one `info` line naming
-that exact reason and ships nothing. It needs no `REVENIUM_AUX_METERING`
-setting to behave this way.
+On older Hermes builds, a read-only `sqlite_master` query detects the missing
+`session_model_usage` table. The auxiliary pass logs one `info` line explaining why
+it sent nothing. Main-loop metering remains byte-identical without setting
+`REVENIUM_AUX_METERING`.
 
-`REVENIUM_AUX_METERING=disabled` lets an operator hold reported spend steady
-during a guardrail cutover while retuning thresholds. It is not the recommended
-posture. The default is on because auxiliary spend is part of total spend.
+Use `REVENIUM_AUX_METERING=disabled` temporarily if you need to retune thresholds
+during a guardrail cutover. Leave metering on by default to include auxiliary spend.
 
 ## Auxiliary ledger growth (out of scope, recorded here so it is not a surprise)
 
-`revenium-aux.ledger` grows without bound, the same as the three pre-existing
-ledgers it sits alongside (`revenium-hermes.ledger`, `revenium-jobs.ledger`,
-`revenium-tool-events.ledger`). None of the four is pruned automatically.
-`prune-markers.sh` covers marker files only and is deliberately not wired
-into cron: it is an operator-run, manual GC tool. This is named here
-explicitly so an operator who eventually notices ledger file size growth
-recognises it as an existing, accepted characteristic of every ledger this
-skill maintains, not a new defect introduced by this phase.
+`revenium-aux.ledger` grows without bound. The skill does not automatically prune it
+or the existing ledgers (`revenium-hermes.ledger`, `revenium-jobs.ledger` and
+`revenium-tool-events.ledger`). You run `prune-markers.sh` manually, outside cron.
+It does not prune these ledgers.
 
 ## What would invalidate this
 
-If `report_auxiliary_usage` in `skills/revenium/scripts/hermes-report.sh` or
-the shared provider-inference function `_infer_provider` it calls, changes
-its query, its scope-dimension resolution or its ledger key shape, the
-figures and guarantees in this document need to be re-verified. The tests
-that hold this document's claims today are:
+Recheck the figures and guarantees if `report_auxiliary_usage` in
+`skills/revenium/scripts/hermes-report.sh` or its shared `_infer_provider` helper
+changes the query, scope dimensions or ledger key. These tests cover the relevant
+behavior:
 
-- `tests/test_phase55_auxiliary_metering.py`: the end-to-end tracer: one
-  `session_model_usage` row to a metered `AUX` completion to an `AUX:`
-  ledger line, the off-switch arms and the absent-table arm.
-- `tests/test_phase55_aux_edges.py`: the `auto`-provider resolution, the
-  `aux_unclassified` fallback and its once-per-value warn and the
-  once-per-install step-up notice this document describes above.
-- `tests/test_phase55_aux_proofs.py`: the adversarial mirror-bucket proof
-  (an empty-`task` row must never itself ship as an auxiliary row), the
-  cross-tick idempotency proof and the ROI-10 scope-parity assertion this
-  document's "limit on ROI-10" section describes.
-- `tests/test_compat_meter_completion_aux.py`: the auxiliary path's own
-  pinned argv shape.
-- `tests/test_compat_v1_4_meta.py`: the umbrella regression trip-wire
-  confirming the four pre-existing v1.x golden fixtures (main-loop
-  completions, jobs, tool-events) stay byte-identical; the auxiliary golden
-  above is additive to, not part of, that immutability contract.
+- `tests/test_phase55_auxiliary_metering.py` follows a `session_model_usage` row
+  through an `AUX` completion to an `AUX:` ledger line. It also checks the off
+  switch and missing table.
+- `tests/test_phase55_aux_edges.py` checks provider inference for `auto`, the
+  `aux_unclassified` fallback, the warning per unknown value and the one-time notice.
+- `tests/test_phase55_aux_proofs.py` checks that empty `task` rows never ship as
+  auxiliary usage, retries across ticks are idempotent and ROI-10 dimensions match.
+- `tests/test_compat_meter_completion_aux.py` checks auxiliary argv.
+- `tests/test_compat_v1_4_meta.py` checks that the four existing v1.x golden fixtures
+  for main-loop completions, jobs and tool events remain byte-identical. The new
+  auxiliary fixture is separate.
 
-If any of these goes red, treat the claims in this document as unverified
-until it is re-confirmed against the current code.
+If a test fails, verify the corresponding claim against the current code before
+relying on it.

@@ -1,27 +1,27 @@
 # Task Classification — Operational Detail
 
-This file defines the trigger rules, `write_marker` snippet, blocklist and examples for the `## FINAL ACTION — TASK CLASSIFICATION` step in `SKILL.md`.
+Use these rules and the `write_marker` snippet for the `## FINAL ACTION — TASK CLASSIFICATION` step in `SKILL.md`.
 
 ## Trigger (binary — no judgment calls)
 
 You **MUST** classify the turn if ANY of these are true:
 - You called any tool other than read-only file inspection. `read_file` alone does not count. `terminal`, `execute_code`, `write_file`, `patch`, `browser_*`, `memory`, `delegate_task`, `search_files`, `process`, `vision_analyze`, etc. ALL count.
 - You produced > 200 words of new content in your response.
-- The user asked a question that required multi-step reasoning to answer.
+- The user's question required multi-step reasoning.
 
 You **MUST** skip the marker write ONLY when ALL of these are true:
 - Your entire response is ≤ 2 sentences.
 - You called zero tools.
 
-Do not skip a borderline turn. If either side is arguable, rule (a), (b) or (c) has already triggered; classify.
+Classify borderline turns. If in doubt, treat rule (a), (b) or (c) as triggered.
 
 ## Required action sequence
 
-Before your final response, you MUST call `execute_code` with the snippet below. Do not skip it or defer it to the next turn. The success print line (`markers written: <path>`) confirms that the action completed.
+Before your final response, you MUST call `execute_code` with the snippet below. Do not skip it or defer it to the next turn. Check for `markers written: <path>` to confirm the write.
 
 **Step 1: pick a `task_type` label.** Read the live taxonomy at `~/.hermes/state/revenium/task-taxonomy.json` and reuse the closest-fitting existing label. Mint a new `^[a-z][a-z0-9_]{1,47}$` snake_case label only if no existing label fits. Fragmentation (`code_review` vs `code-review`) is permanent. A slightly broad label can be corrected.
 
-The cron REJECTS markers carrying any of these `task_type` values; using them is a protocol violation:
+Cron rejects these `task_type` values. Never use them:
 
 - `ack`
 - `acknowledgment`
@@ -85,7 +85,7 @@ print(f"markers written: {marker_path}")
 
 ## Self-check before yielding
 
-Immediately before yielding your final response, answer these three questions. If markers were required and you have not written them, call `execute_code` with the snippet above before sending your response. Do not defer the markers to a later turn.
+Answer these questions just before you respond. If required markers are missing, call `execute_code` with the snippet above now. Do not wait until the next turn.
 
 1. Did I call any tool other than `read_file` in this turn? → if yes, markers REQUIRED.
 2. Did I produce > 200 words of new content? → if yes, markers REQUIRED.
@@ -113,4 +113,4 @@ User said "good morning, can you confirm you're ready?" You replied "Good mornin
 - All skip conditions met: ≤ 2 sentences AND zero tools.
 - Required action: NONE.
 
-Writing a marker on a clear-skip turn pollutes the taxonomy. Skipping a marker on a clear-classify turn breaks attribution. The rule is binary.
+Writing a marker on a clear-skip turn pollutes the taxonomy. Skipping a marker on a clear-classify turn breaks attribution.

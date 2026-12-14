@@ -1,140 +1,60 @@
 # Documentation
 
-[← Back to the project README](../README.md)
-
-This Hermes skill bundle uses a plugin, three shell hooks and a cron for runtime work.
-`SKILL.md` provides a halt-check backstop. See
-[What's actually installed](../README.md#whats-actually-installed) for the components and
-[How it works](how-it-works.md) for their behavior.
+[Project README](../README.md) · [What's actually installed](../README.md#whats-actually-installed) · [Release history](../CHANGELOG.md)
 
 ## Getting started
 
-- [Installation](installation.md): the four install paths, four credentials,
-  guardrail rules, cron, hooks, the classifier plugin and how to verify the result.
-- [Configuration](configuration.md): `config.json` fields, credential storage and
-  the two switches that control event-driven metering.
+1. [Install the skill and runtime](installation.md). If you use [multiple profiles](fleet.md), check each profile separately.
+2. [Configure reporting and guardrails](configuration.md). Review [subscriber attribution](subscriber-attribution.md) before associating activity with individual users.
+3. [Verify the installation](operations.md). If you're updating an existing host, follow the [upgrade instructions](upgrading.md).
+
+## Installed files
+
+| Component | Location under the default `~/.hermes/` home | Purpose |
+|---|---|---|
+| Classifier | `plugins/revenium-classifier/` | Classifies work and records API events locally for each configured profile. |
+| Shell hooks | `skills/revenium/scripts/` | `pre_llm_call` supplies the halt instruction, `pre_tool_call` blocks tools and `post_tool_call` records tool events. |
+| Worker | `skills/revenium/scripts/cron.sh` | Reports usage and refreshes budget status. |
+| Skill | `skills/revenium/SKILL.md` | Tells the agent how to check for a halt if hooks aren't available. |
+| Local state | `state/revenium/` | Stores budget snapshots, event queues, classifications and reporting ledgers separately from the installed code. |
+
+The worker retains assessments in `job-assessments/` for 90 days by default (`REVENIUM_ASSESSMENT_RETENTION_DAYS`) and markers for 30 days. It doesn't automatically prune `revenium-aux.ledger`. To preview a correction, use `scripts/correct-assessment.sh --dry-run` from the skill directory. Applying a correction appends a local record and a remote revision through `revenium jobs outcome-update`. It leaves the original intact.
 
 ## Running it
 
-- [How it works](how-it-works.md): the classification pipeline, all three metering
-  paths, agentic jobs, tool events and guardrail enforcement.
-- [Multi-profile / fleet installs](fleet.md): per-profile wiring and failure modes
-  that look like nothing is wrong.
-- [Upgrading](upgrading.md): four upgrade paths and required follow-up steps.
-- [Operations](operations.md): manual commands, diagnostics, uninstall and tests.
+[How it works](how-it-works.md) follows a session through classification, metering and budget checks. [Event metering](event-metering.md) covers the switch to individual API events and how to switch back.
+
+For older installations, check which migrations apply:
+
+- [Guardrails](migration-guardrails.md) replaces `alertId` with `ruleIds`.
+- [Agent attribution](migration-agent-dimension.md) identifies the profile that generated the usage.
+- [Auxiliary usage](migration-auxiliary-usage.md) explains why the same workload can show higher spend after an upgrade and how to disable that reporting.
 
 ## Job value and ROI
 
-- [Job value: a practical overview](value-overview.md): how the mechanism
-  works, what the number means and a fully annotated configuration for a software
-  engineering team, with the reasoning behind every figure.
-- [Job value and ROI](value-and-roi.md): the complete reference for the experimental
-  value path: turning it on, the evaluator and its bounds, the abstention vocabulary, how a
-  value is derived and bounded, costs and `net_value`, the six mechanisms, the nine evidence
-  classes, reportability, the sidecar record, the wire shape and its byte ceiling,
-  corrections, operations and troubleshooting. Read the claim-discipline page below first.
+[Job value: a practical overview](value-overview.md) walks through a software engineering example. The [full reference](value-and-roi.md) covers configuration, evaluation costs and corrections.
 
-## Claim discipline
+## Reporting savings
 
-- [Claim distinctions and evidence boundaries](claim-distinctions-and-evidence-boundaries.md):
-  output vs. outcome vs. valuation vs. impact vs. ROI, the results chain, the product-truth
-  boundary and what the experimental value path deliberately does not ship. Start here
-  before enabling it, then read [Job value and ROI](value-and-roi.md) for the mechanism;
-  [`references/job-declaration.md`](../skills/revenium/references/job-declaration.md)
-  has the label and mechanism reference both point to.
-
-## Going deeper
-
-- [Event metering](event-metering.md): the v1.5 event path, drain gate,
-  cutover and known differences from the delta reporter.
-- [Guardrails migration](migration-guardrails.md): moving a legacy `alertId` install to
-  `ruleIds`.
-- [AGENT dimension migration](migration-agent-dimension.md): the per-profile agent name
-  and its no-observable-change guarantee.
-- [Auxiliary usage migration](migration-auxiliary-usage.md): metering Hermes' own
-  compression, title-generation, approval, vision, web-extract and session-search calls;
-  the reported-spend step-up and its off switch.
+A model can estimate how much a job was worth without knowing whether anyone used its output. Read [Claim distinctions and evidence boundaries](claim-distinctions-and-evidence-boundaries.md) before reporting savings. [Evidence-class precedence](evidence-class-precedence.md) explains which source determines `evidence_class` when records disagree.
 
 ## For contributors
 
-- [Hermes plugin interface](plugin-interface.md): what the plugin surface
-  does, measured against a live v0.20.1 install. Shipped code depends on
-  it; [CONTRIBUTING.md](../CONTRIBUTING.md) has the rest of the workflow.
-- [Evidence-class precedence and declaration authority](evidence-class-precedence.md):
-  the Phase 48 reconciliation verdict and cross-boundary `evidence_class`
-  precedence rule that Phase 50 and Phase 51 both plan against.
-- [Live envelope verification](live-envelope-verification.md): whether a real
-  Revenium API accepts the bounded `--metadata` envelope, measured against a live
-  tenant rather than fixtures, with the limits of that result stated.
-- [Live-tenant proof](live-tenant-proof.md): the declaration-authority and
-  operator-mechanism work and the sidecar carrier under both, measured against
-  a live tenant: LIVE-02 through LIVE-06 plus two arms added in the open, with
-  one criterion recorded NOT CONFIRMED live and its finding stated with its
-  limit.
-- [Subscriber live proof](subscriber-live-proof.md): SUB-10's three arms -
-  omission, attribution and inheritance - measured against the reference host
-  and a real tenant, all three scored CONFIRMED by CLI read-back only, with the
-  single-host, single-arc and directed-fan-out limits stated plainly.
-- [Cron and job cost reconciliation](cron-and-job-cost-reconciliation.md):
-  Total Cost derives from this skill's own `--agentic-job-id` attribution
-  (CONFIRMED two ways); the cron classification gap traces to a session that
-  reached neither a marker nor a sentinel (both the hook-dispatch leg and
-  the scheduler-exception mechanism recorded as INFERRED) with each
-  finding's own limits stated.
-- [How that record was reviewed and secured](reconciliation-review-and-security-record.md):
-  the companion provenance record: 29 review findings across 8 rounds
-  (including the two that changed a forward disposition), the threat
-  register, three accepted risks of which two remain open and the
-  read-only evidence that producing the record did not disturb the host.
-- [Undetermined-outcome render probe](undetermined-outcome-render-probe.md):
-  read-back from a development tenant showing that the reporter's
-  `failure_reason` and `outcome_basis: undetermined` reach the server for an
-  undetermined `CANCELLED` job and that a halt-shaped job carries `source`
-  alone. One human observation adds that the web app shows `outcome_basis`
-  for the undetermined job on a development tenant (one run, not the reference
-  host; Phase 70 owns that proof).
-- [Confidence-omission experiment](confidence-omission-experiment.md):
-  the retained baseline for the evaluator's missing `confidence` (TRU-03),
-  split from role misses by log-line pairing, and an on-host replay that
-  measures prompt changes against it. The deployed prompt omits on 0 of 300
-  replayed arcs, where the prompt without its role list omits on 133, so no
-  further prompt change ships.
-- [Job-completion attribution](job-completion-attribution.md):
-  the 3.2% was a marker count, not an attribution rate; this record holds
-  the pre-registered fix gate and judge protocol, and measures dollar
-  coverage and correctness on the reference host: 96.36% cost-weighted
-  coverage on 2026-10-09, with the correctness fix gate closed.
-- [ROI read-surface ask](roi-read-surface-ask.md): the tracked, standing
-  ask to the Revenium API team for `evidence_class`/`evaluator`/`confidence`
-  on `jobs roi` and the Phase 53 gate this skill shipped instead of waiting
-  on it.
-- [CLI-verb ask](cli-verb-ask.md): the tracked, dated ask to the same team
-  for the five verbs and flags `1.5.0` doesn't expose yet: `jobs types
-  economics`/`baselines`/`facts`, an outcome-update version flag and a
-  job-outcome metrics surface. It explains why the CLI-only boundary makes
-  each blocking and what this project does when each ships. It implements
-  nothing.
-- [Local evidence classes and server provenance](provenance-mapping.md): the
-  decided mapping from each of the nine local `evidence_class` labels onto
-  the two server `provenance` vocabularies, the resolution of the one label
-  that maps to neither and the fields Phase 59's valuation seam will still
-  have to decide. Implements nothing.
+Start with [Contributing](../CONTRIBUTING.md) and the [Hermes plugin interface](plugin-interface.md). These records cover individual tests and design decisions. Results from one host or tenant don't establish coverage on another.
+
+| Question | Evidence |
+|---|---|
+| How much spend could we attribute to jobs? | [Job-completion attribution](job-completion-attribution.md), [cron and job cost reconciliation](cron-and-job-cost-reconciliation.md) and the [review and security record](reconciliation-review-and-security-record.md) |
+| Which fields did the API accept? | [Live envelope verification](live-envelope-verification.md), [live-tenant proof](live-tenant-proof.md) and [subscriber live proof](subscriber-live-proof.md) |
+| How did we distinguish an unknown outcome from a halt? | [Undetermined-outcome render probe](undetermined-outcome-render-probe.md) |
+| When did the evaluator omit confidence? | [Confidence-omission experiment](confidence-omission-experiment.md) |
+| Which API and CLI changes did we request? | [ROI read-surface ask](roi-read-surface-ask.md), [CLI-verb ask](cli-verb-ask.md) and [provenance mapping](provenance-mapping.md) |
 
 ## Inside the skill bundle
 
-These ship to `~/.hermes/skills/revenium/` and are read at runtime, so they live with the
-skill rather than here:
+- [Task classification](../skills/revenium/references/task-classification.md) and [uncategorized traces](../skills/revenium/references/trace-type-uncategorized.md)
 
-- [`references/setup.md`](../skills/revenium/references/setup.md): the guided setup flow
-- [`references/troubleshooting.md`](../skills/revenium/references/troubleshooting.md): failure modes
-- [`references/task-taxonomy.md`](../skills/revenium/references/task-taxonomy.md): the controlled vocabulary
-- [`references/config-schema.md`](../skills/revenium/references/config-schema.md): `config.json` schema
-- [`references/job-declaration.md`](../skills/revenium/references/job-declaration.md): what makes a
-  job arc and the reference for the experimental value path: the nine evidence-class
-  labels with their exact spellings, the six economic mechanisms, `double_counting_group`
-  and the sidecar assessment record
-- [`references/halt-survivability.md`](../skills/revenium/references/halt-survivability.md): the manual halt-check runbook
-
-## Release history
-
-[CHANGELOG.md](../CHANGELOG.md): new functionality and fixes, release by release.
+- [Setup](../skills/revenium/references/setup.md) and [troubleshooting](../skills/revenium/references/troubleshooting.md)
+- [Configuration schema](../skills/revenium/references/config-schema.md)
+- [Task taxonomy](../skills/revenium/references/task-taxonomy.md) and [job declarations](../skills/revenium/references/job-declaration.md)
+- [Manual halt checks](../skills/revenium/references/halt-survivability.md)

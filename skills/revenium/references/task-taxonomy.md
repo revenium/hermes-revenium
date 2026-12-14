@@ -2,20 +2,18 @@
 
 ## What this is
 
-The task taxonomy is an agent-owned vocabulary stored at `${TAXONOMY_FILE}` (declared
-in `common.sh`; defaults to `~/.hermes/state/revenium/task-taxonomy.json`). Fresh installs copy
-the seed file at `skills/revenium/task-taxonomy.json` into `${TAXONOMY_FILE}` through the
-root `install.sh` on the repo-clone path and by `scripts/install.sh` on the tap path
-(`hermes skills install` → `references/bootstrap.sh`). Both check whether the file
-exists and never overwrite an existing taxonomy. Until quick task 260817-l6o only the root script seeded it, so tap-installed hosts started with no
-runtime taxonomy at all and classified against an empty vocabulary. After installation, the live file at `${TAXONOMY_FILE}` is mutable:
-the agent adds new labels to it over time via the atomic write pattern documented below.
+The agent stores its task labels in `${TAXONOMY_FILE}` (declared in `common.sh`,
+default `~/.hermes/state/revenium/task-taxonomy.json`). Both installers copy
+`skills/revenium/task-taxonomy.json` to `${TAXONOMY_FILE}` only if the file is missing.
+A repo clone uses the root `install.sh`. The tap uses `scripts/install.sh`
+(`hermes skills install` → `references/bootstrap.sh`). Before quick task 260817-l6o,
+only the root script seeded the file, so tap installs started with an empty vocabulary.
+The agent adds labels to `${TAXONOMY_FILE}` using the atomic write below.
 
 Before classifying a substantive turn, the classifier reads `${TAXONOMY_FILE}` as a
 recency-ordered reference list. The classifier mints a specific descriptive label by default;
 existing labels are reused only when they describe the SAME specific work (per the 2026-05-14
-prompt rewrite, quick task 260514-nfb). Newly-minted labels are persisted back via the atomic
-write pattern documented below.
+prompt rewrite, quick task 260514-nfb).
 
 ## Schema
 
@@ -24,8 +22,6 @@ mapping label names to per-label descriptors. Each descriptor has exactly two ke
 
 - `description`: a short string (at most 25 words) describing when to use this label
 - `examples`: an array of exactly two short example phrases
-
-No other keys are present in the per-label descriptor.
 
 ```json
 {
@@ -48,7 +44,7 @@ seeded or minted:
 
 - All characters must be lowercase ASCII letters, digits or underscores.
 - The label must start with a lowercase letter.
-- The label must be at least 2 characters and at most 48 characters long.
+- Use 2 to 48 characters.
 - The label must match the regular expression:
 
 ```text
@@ -75,23 +71,20 @@ The blocklist is a closed set for v1. Adding entries requires a release.
 
 ## Mint policy
 
-The classifier reads `${TAXONOMY_FILE}` before every substantive turn and mints a SPECIFIC,
-DESCRIPTIVE label that captures what the agent actually did (2-4 words joined by underscores).
-The prompt deliberately carries no concrete example labels: they were copied verbatim onto
-unrelated work in 20% of classifications and removing them also improved granularity
-(quick task 260815-r39). Existing labels are reused only when they describe the SAME
-specific work. "Close enough" reuse caused taxonomy
-fragmentation in practice (quick task 260514-nfb).
+Before each substantive turn, the classifier reads `${TAXONOMY_FILE}` and mints a label
+that describes the work in 2-4 words joined by underscores. The prompt omits examples
+because the classifier copied them onto unrelated work in 20% of classifications.
+Removing them also produced more specific labels (quick task 260815-r39). Reuse a label
+only for the same specific work. "Close enough" reuse fragmented the taxonomy
+(quick task 260514-nfb).
 
 When uncertain whether to mint or reuse, mint a new specific label rather than using
 a catch-all. Catch-alls to avoid when a more specific label fits: `generation`, `analysis`,
 `review`, `task`.
 
-These four are deliberately absent from the seed file. Seeding a catch-all contradicts the
-mint-first policy above: the prompt tells the classifier to avoid emitting them while the seed
-offers them as reusable vocabulary. The seed shipped 2026-05-12 under the earlier closed-set
-design ("pick the best-fitting label"); the 2026-05-14 mint-first rewrite superseded that model
-but the seed was never revisited. Do not re-add them.
+Do not add these four labels back to the seed. The 2026-05-12 seed assumed a closed
+set ("pick the best-fitting label"). The 2026-05-14 prompt switched to minting first,
+but the original seed still offered the catch-alls the prompt told the classifier to avoid.
 
 Minting process: choose a snake_case name matching the regex above; the classifier plugin
 persists the new entry to `${TAXONOMY_FILE}` automatically via the atomic write pattern below
@@ -99,10 +92,9 @@ before the marker is written.
 
 ## Atomic write pattern
 
-Taxonomy mutations use the write-to-tmp + `os.rename` + `fcntl.flock` pattern. This prevents
-partial reads because `os.rename` on a POSIX filesystem is atomic. The file visible to readers is
-always either the pre-mutation state or the post-mutation state, never a partially written
-intermediate.
+For taxonomy updates, write a temporary file and use `os.rename` with `fcntl.flock`.
+On POSIX, `os.rename` replaces the file atomically. Readers see either the old file
+or the new one, never a partial write.
 
 The temp file must be created in the same directory as the target taxonomy file. `os.rename` is
 only atomic when source and destination are on the same filesystem. Never write the temp file
@@ -151,8 +143,7 @@ taking action. The turn primarily returns knowledge rather than an artifact.
 
 Examples: "find all usages of X", "what does this API return"
 
-Disambiguation: if the turn moves beyond gathering into diagnosing a specific problem or
-profiling system behavior, mint a specific label for that diagnosis (e.g.
+For diagnosis or profiling, mint a specific label (e.g.
 `slow_query_profiling`) rather than reusing `research`.
 
 ### code_review
@@ -162,20 +153,17 @@ decision for correctness, style or architectural fit.
 
 Examples: "review this function", "check this diff for bugs"
 
-Disambiguation: when the subject of review is a design document, runbook or prose rather than
-code, mint a specific label naming the artifact (e.g. `runbook_review`, `adr_review`).
-`code_review` applies specifically to a function, diff, module or architectural decision.
+For a design document, runbook or prose review, name the artifact in the label
+(e.g. `runbook_review`, `adr_review`) instead of using `code_review`.
 
 ### refactor
 
 Use `refactor` when the turn restructures existing code without changing its observable behavior.
-The turn output is modified source code that is functionally equivalent to the original.
 
 Examples: "extract this into a helper", "rename these variables"
 
-Disambiguation: if the turn changes behavior (fixes a bug, adds a feature), it is not a
-refactor. If the turn produces a new artifact from scratch, mint a specific label naming what
-was produced (e.g. `webhook_handler_impl`), not a generic one.
+Bug fixes and new features change behavior. For a new artifact, mint a label that names
+what you built (e.g. `webhook_handler_impl`).
 
 ### planning
 
@@ -184,17 +172,16 @@ output is a structured description of future work, not the work itself.
 
 Examples: "break this into subtasks", "design the schema for X"
 
-Disambiguation: if the turn produces runnable code or configuration, mint a specific label for
-what was built. If the turn evaluates an existing plan or design for correctness, mint a
-specific label naming the artifact reviewed (e.g. `migration_plan_review`).
+For runnable code or configuration, mint a label for what you built. For a correctness
+review of an existing plan or design, name the artifact (e.g. `migration_plan_review`).
 
 ### debugging
 
-Use `debugging` when the turn reproduces and fixes a defect or unexpected behavior. The turn
-involves identifying the root cause of a failure and producing a correction.
+Use `debugging` when the turn reproduces a defect or unexpected behavior, identifies
+the cause and fixes it.
 
 Examples: "this test fails intermittently", "fix this error"
 
-Disambiguation: if the turn identifies the cause without fixing it, mint a specific label for
+If the turn identifies the cause without fixing it, mint a specific label for
 the diagnosis (e.g. `race_condition_diagnosis`). If the turn produces a new feature rather than
 correcting a defect, mint a specific label naming the feature.
