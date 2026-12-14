@@ -1,0 +1,93 @@
+name: revenium
+version: 1.0.0
+requires_hermes: ">=0.21.5"
+author: Revenium
+license: MIT
+homepage: https://github.com/revenium/hermes-revenium
+description: >-
+  Reports Hermes token usage, tool events and job outcomes to Revenium and blocks
+  tool calls when a Revenium budget rule halts. Everything is off until you switch
+  it on. Classification sends session excerpts to your model provider. Reporting
+  and budgets need a Revenium account plus bash, python3, sqlite3 and the revenium
+  CLI, and run a reporting script once a minute while Hermes runs.
+provides_hooks:
+  - on_session_end
+  - on_session_finalize
+  - post_llm_call
+  - post_api_request
+  - pre_llm_call
+  - pre_tool_call
+  - post_tool_call
+config_schema:
+  collect_usage:
+    type: bool
+    default: false
+    label: Record usage locally
+    description: >-
+      Write per-call token counts and tool names, durations and errors to files under
+      state/revenium in this profile. Nothing is sent unless reporting is also on.
+  classify_tasks:
+    type: bool
+    default: false
+    label: Classify tasks and jobs
+    description: >-
+      Send session excerpts of up to about 6,000 characters to your configured model
+      provider to name the task and job. Your provider bills these calls. Job names and
+      failure reasons are written by the model and can quote your session.
+  report_to_revenium:
+    type: bool
+    default: false
+    label: Report to Revenium
+    description: >-
+      Send token counts, models, session titles, task labels, job names, failure
+      reasons, tool names and errors and the agent name to Revenium. Titles, job names,
+      failure reasons and tool errors can quote your work. Full prompts and responses
+      are not sent. The first time you switch this on, it also sends the token usage
+      Hermes recorded before you consented and while the plugin was disabled, because
+      the reporter works from cumulative totals.
+  attribute_subscribers:
+    type: bool
+    default: false
+    label: Include who prompted Hermes
+    description: >-
+      With reporting on, also send the Slack member ID, email address or webhook name
+      of the person or app that started each session. Email addresses are sent in
+      plaintext unless subscriberEmailMode in state/revenium/config.json is obfuscated.
+  enforce_budgets:
+    type: bool
+    default: false
+    label: Enforce Revenium budgets
+    description: >-
+      Read your Revenium budget rules each minute and block tool calls while a rule is
+      halted. A call already running is not interrupted.
+  estimate_job_value:
+    type: bool
+    default: false
+    label: Estimate job value (experimental)
+    description: >-
+      Ask your model provider to estimate what a successful job was worth. Also needs
+      llmOutcomeEvaluation.enabled in state/revenium/config.json. Estimates are labelled
+      as model estimates and never replace measured cost.
+  api_key:
+    type: secret
+    env: REVENIUM_API_KEY
+    label: Revenium API key
+    description: From app.revenium.ai under Connections. Needed for reporting and budgets.
+  team_id:
+    type: str
+    default: ""
+    label: Revenium Team ID
+  tenant_id:
+    type: str
+    default: ""
+    label: Revenium Tenant ID
+  owner_id:
+    type: str
+    default: ""
+    label: Revenium User ID
+    description: The revenium CLI calls this the owner ID.
+  api_url:
+    type: str
+    default: ""
+    label: Revenium API URL
+    description: Leave empty for the revenium CLI default.

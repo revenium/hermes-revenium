@@ -16,6 +16,11 @@ ensure_path
 # without reading stdin hangs the hook (RESEARCH.md Pitfall 1).
 payload="$(cat -)"
 
+if ! consent_granted enforceBudgets; then
+  printf '{}\n'
+  exit 0
+fi
+
 # Read guardrail status — fail open to HALTED=false if missing or corrupt (HOOK-04).
 HALTED_AND_RULE=$(GUARDRAIL_STATUS_FILE="${GUARDRAIL_STATUS_FILE}" python3 -c "
 import json, os
@@ -55,9 +60,9 @@ except Exception:
 
   if [[ -n "${WARN_INFO}" ]]; then
     # Resolve session_id: try payload first, then scan sessions dir (Pitfall 2).
-    SESSION_ID=$(HERMES_HOME="${HERMES_HOME}" python3 -c "
+    SESSION_ID=$(HERMES_HOME="${HERMES_HOME}" REVENIUM_HOOK_PAYLOAD="${payload}" python3 -c "
 import json, os
-payload_str = '''${payload}'''
+payload_str = os.environ.get('REVENIUM_HOOK_PAYLOAD', '{}')
 try:
     payload_obj = json.loads(payload_str)
     sid = payload_obj.get('session_id', '') or ''
@@ -88,15 +93,18 @@ try:
 except Exception:
     print(UNRESOLVED_SID)
 " 2>/dev/null || echo "unresolved-session")
+    # The id becomes part of a flag-file path; the same CR-01 shape
+    # post_tool_call.sh enforces keeps a "/" or ".." out of it.
+    [[ "${SESSION_ID}" =~ ^[A-Za-z0-9_-]{1,128}$ ]] || SESSION_ID="unresolved-session"
 
     while IFS= read -r warn_line; do
       [[ -z "${warn_line}" ]] && continue
-      rule_id="$(echo "${warn_line}" | cut -d: -f2)"
-      rule_name="$(echo "${warn_line}" | cut -d: -f3)"
-      metric_type="$(echo "${warn_line}" | cut -d: -f4)"
-      window_type="$(echo "${warn_line}" | cut -d: -f5)"
-      current_value="$(echo "${warn_line}" | cut -d: -f6)"
-      hard_limit="$(echo "${warn_line}" | cut -d: -f7)"
+      rule_id="$(echo "${warn_line}" | cut -d: -f1 | sed 's/^WARN_RULE=//')"
+      rule_name="$(echo "${warn_line}" | cut -d: -f2)"
+      metric_type="$(echo "${warn_line}" | cut -d: -f3)"
+      window_type="$(echo "${warn_line}" | cut -d: -f4)"
+      current_value="$(echo "${warn_line}" | cut -d: -f5)"
+      hard_limit="$(echo "${warn_line}" | cut -d: -f6)"
       # Security T-19-08-04: validate ruleId char-set before constructing flag path.
       if [[ ! "${rule_id}" =~ ^[A-Za-z0-9_-]+$ ]]; then
         continue

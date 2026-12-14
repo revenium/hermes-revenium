@@ -40,7 +40,13 @@ source "${SCRIPT_DIR}/common.sh"
 
 ensure_path
 
+# The classifier ships two ways: the skill installer's revenium-classifier
+# plugin, or inside the catalog plugin named revenium. The legacy directory
+# wins when both exist, matching which one classifies at runtime.
 PLUGIN_NAME="revenium-classifier"
+if [[ ! -d "${HERMES_HOME}/plugins/${PLUGIN_NAME}" && -f "${HERMES_HOME}/plugins/revenium/plugin.yaml" ]]; then
+  PLUGIN_NAME="revenium"
+fi
 PLUGIN_DEST_DIR="${HERMES_HOME}/plugins/${PLUGIN_NAME}"
 
 # quick-260813-wnz (LOG-02/D-03): opt-in quiet mode -- ONLY cron.sh passes
@@ -137,6 +143,11 @@ PY
     echo "    ✗ ${PLUGIN_NAME} NOT listed in plugins.enabled (${HOOKS_CONFIG_FILE})"
     registered=false
   fi
+fi
+
+if ${registered} && ! consent_granted classifyTasks; then
+  echo "    ✗ classification is off: classifyTasks is not granted in ${CONSENT_FILE}"
+  registered=false
 fi
 
 # --- 2. Runtime liveness ----------------------------------------------------

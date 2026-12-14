@@ -6,6 +6,14 @@ set -uo pipefail
 HERMES_HOME="${HERMES_HOME:-${HOME}/.hermes}"
 REVENIUM_STATE_DIR="${REVENIUM_STATE_DIR:-${HERMES_HOME}/state/revenium}"
 SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# SKILL.md's halt block and the verbatim halt contract quote the skill-install
+# path, so that string stays byte-identical there. Anywhere else (the catalog
+# plugin) that path does not exist, so the halt text names the real script.
+if [[ "${SKILL_DIR}" == "${HOME}/.hermes/skills/revenium" ]]; then
+  CLEAR_HALT_HINT='~/.hermes/skills/revenium/scripts/clear-halt.sh'
+else
+  CLEAR_HALT_HINT="${SKILL_DIR}/scripts/clear-halt.sh"
+fi
 
 STATE_DIR="${REVENIUM_STATE_DIR}"
 CONFIG_FILE="${STATE_DIR}/config.json"
@@ -474,6 +482,18 @@ AUX_OPERATION_TYPE="${REVENIUM_AUX_OPERATION_TYPE:-OTHER}"
 KANBAN_BOARDS_DIR="${REVENIUM_KANBAN_BOARDS_DIR:-${HERMES_HOME}/kanban/boards}"
 KANBAN_CURRENT_FILE="${REVENIUM_KANBAN_CURRENT_FILE:-${HERMES_HOME}/kanban/current}"
 
+# The consent record is the one runtime authority for what may be collected,
+# sent or enforced. The catalog plugin syncs it from its settings; a legacy
+# install writes it through consent.sh. A missing or malformed record grants
+# nothing (catalog rule 13: telemetry and usage reporting are opt-in).
+CONSENT_FILE="${REVENIUM_CONSENT_FILE:-${STATE_DIR}/consent.json}"
+# Written by every cron.sh run the catalog plugin did not start, so the plugin
+# can leave the pipeline to an existing crontab instead of running it twice.
+CRON_HEARTBEAT_FILE="${REVENIUM_CRON_HEARTBEAT_FILE:-${STATE_DIR}/cron-heartbeat}"
+
+# A consent step that records nothing must leave no state tree behind, so
+# consent.sh and install.sh set DEFER_STATE_DIRS before sourcing this file.
+[[ "${DEFER_STATE_DIRS:-false}" == "true" ]] ||
 mkdir -p "${STATE_DIR}" "${MARKERS_DIR}" "${MARKERS_READY_DIR}" "${TOOL_EVENTS_DIR}" "${EVENT_SPOOL_DIR}" "${JOB_ASSESSMENTS_DIR}"
 
 # Resolve the Hermes Kanban ticket a session ran under (`--ticket-id`, CLI
@@ -877,6 +897,46 @@ PY
   esac
 }
 
+CONSENT_CAPABILITIES="collectUsage classifyTasks reportToRevenium attributeSubscribers enforceBudgets estimateJobValue"
+
+# consent_granted <capability>: exit 0 only when consent.json holds a literal
+# JSON true for it. Fails closed, unlike the hooks' halt read, because here
+# failing open would collect or transmit without consent.
+consent_granted() {
+  local capability="$1"
+  [[ -f "${CONSENT_FILE}" ]] || return 1
+  # -c rather than a heredoc: the reporters' spawn guards count heredoc
+  # passes as data passes, and this is a gate, not a pass over data.
+  CONSENT_FILE="${CONSENT_FILE}" CAPABILITY="${capability}" python3 -c '
+import json, os, sys
+try:
+    with open(os.environ["CONSENT_FILE"], encoding="utf-8") as fh:
+        record = json.load(fh)
+    sys.exit(0 if isinstance(record, dict) and record.get(os.environ["CAPABILITY"]) is True else 1)
+except Exception:
+    sys.exit(1)
+' 2>/dev/null
+}
+
+# exit_without_consent <capability> <what-is-skipped>: the one-line, once-per-
+# capability log a stage writes when it stands down, so a paused reporter is
+# visible in the log without a line every minute.
+exit_without_consent() {
+  local capability="$1" skipped="$2"
+  local flag_dir="${MARKERS_DIR}/.consent-warn"
+  local flag="${flag_dir}/${capability}.flag"
+  if consent_granted "${capability}"; then
+    rm -f "${flag}" 2>/dev/null || true
+    return 0
+  fi
+  if [[ ! -f "${flag}" ]]; then
+    mkdir -p "${flag_dir}" 2>/dev/null || true
+    info "consent: ${capability} is not granted in ${CONSENT_FILE}; ${skipped} is off. Run: bash ${SKILL_DIR}/scripts/consent.sh status"
+    : > "${flag}" 2>/dev/null || true
+  fi
+  exit 0
+}
+
 # Phase 21 (TRACE-01, v1.4 path foundation): walk state.db.sessions.parent_session_id
 # to the root delegator and print it on stdout. Shells into the Python sidecar at
 # scripts/get-root-session-id.py (canonical implementation per D-01).
@@ -1246,6 +1306,13 @@ resolve_subscriber_email_mode() {
 resolve_subscriber_wire_pair() {
   local key="$1" mode="$2"
   if [[ -z "${key}" ]]; then
+    printf '|\n'
+    return 0
+  fi
+  # Who prompted Hermes is a third party's identity, so it needs its own
+  # consent on top of reportToRevenium. Without it the row ships with no
+  # subscriber flags, the same shape as a session with no resolvable actor.
+  if ! consent_granted attributeSubscribers; then
     printf '|\n'
     return 0
   fi

@@ -61,6 +61,13 @@ if (( ${#missing[@]} > 0 )); then
   exit 1
 fi
 
+# Record consent with the NEW bundle's rules before replacing the old one. If
+# the operator cannot answer here, the installed scripts stay as they were.
+if ! bash "${REPO_ROOT}/skills/revenium/scripts/install.sh" --consent-only "$@"; then
+  echo "Setup aborted. The installed skill was not changed." >&2
+  exit 1
+fi
+
 mkdir -p "${HOME}/.hermes/skills"
 
 # Remove stray duplicate skill dirs (e.g. revenium.bak.*, revenium.predeploy.bak.*).

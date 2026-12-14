@@ -26,16 +26,107 @@ import re
 import secrets
 import sqlite3
 import statistics
+import tempfile
 import time
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
-# Lazy import — keeps the module importable in the test environment where
-# Hermes' venv is not available. Tests patch classifier.call_llm directly.
-try:
-    from agent.auxiliary_client import call_llm  # type: ignore
-except ImportError:
-    call_llm = None  # type: ignore[assignment]
+class _HostMessage:
+    def __init__(self, content: str) -> None:
+        self.content = content
+
+
+class _HostChoice:
+    def __init__(self, content: str) -> None:
+        self.message = _HostMessage(content)
+
+
+class _HostResponse:
+    """The slice of a chat completion the call sites read: choices[0].message
+    .content and the model that served it."""
+
+    def __init__(self, text: str, model: "str | None") -> None:
+        self.choices = [_HostChoice(text)]
+        self.model = model
+
+
+class HostLlm:
+    """Adapter from the classifier's call shape to Hermes' public ctx.llm.
+
+    complete() is called with no task, provider or model, which Hermes
+    routes to the user's main provider and model with the host's
+    credentials: the same route the classifier used before it moved off
+    the private auxiliary client.
+    """
+
+    PURPOSE = "revenium-classification"
+
+    def __init__(self, llm) -> None:
+        self._llm = llm
+
+    def __call__(self, *, messages, temperature=None, max_tokens=None, timeout=None):
+        result = self._llm.complete(
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            timeout=timeout,
+            purpose=self.PURPOSE,
+        )
+        return _HostResponse(getattr(result, "text", "") or "", getattr(result, "model", None))
+
+
+# Every model call goes through this seam. The plugin entrypoint binds it to
+# the host's public ctx.llm (bind_host_llm); until then it is None and every
+# call site abstains instead of guessing. Tests patch classifier.call_llm.
+call_llm = None
+
+
+_SEED_DIR: "Path | None" = None
+_SEED_NAMES = ("task-taxonomy.json", "job-taxonomy.json", "role-taxonomy.json")
+
+
+def bind_seed_dir(seed_dir: "Path | None") -> None:
+    """Where the bundled taxonomy seeds live, for an install with no
+    installer to copy them."""
+    global _SEED_DIR
+    _SEED_DIR = Path(seed_dir) if seed_dir else None
+
+
+def seed_taxonomies(paths: "_Paths | None" = None) -> None:
+    """Copy each bundled seed whose state copy is absent. Never overwrites:
+    a present file is a vocabulary the host has grown. os.link refuses an
+    existing target, so a label minted concurrently is never clobbered."""
+    if _SEED_DIR is None:
+        return
+    p = paths or _module_paths()
+    targets = dict(zip(_SEED_NAMES, (p.taxonomy_file, p.job_taxonomy_file, p.role_taxonomy_file)))
+    for name, target in targets.items():
+        source = _SEED_DIR / name
+        if target.exists() or not source.is_file():
+            continue
+        tmp = None
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(prefix=f".{name}.", dir=str(target.parent))
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(source.read_bytes())
+            os.link(tmp, target)
+        except FileExistsError:
+            pass
+        except Exception as exc:
+            logger.warning("revenium-classifier could not seed %s: %s", target, exc)
+        finally:
+            if tmp:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+
+
+def bind_host_llm(llm) -> None:
+    """Route model calls through Hermes' public plugin LLM client."""
+    global call_llm
+    call_llm = HostLlm(llm) if llm is not None else None
 
 # Path constants — mirror scripts/common.sh. Env vars override defaults so
 # tests redirect cleanly via tempfile.mkdtemp + os.environ + importlib.reload.
@@ -57,6 +148,13 @@ JOB_ASSESSMENTS_DIR = Path(os.environ.get("REVENIUM_JOB_ASSESSMENTS_DIR", str(ST
 GUARDRAIL_STATUS_FILE = STATE_DIR / "guardrail-status.json"  # Phase 19 (ENF-03): renamed from BUDGET_STATUS_FILE, repointed to guardrail-status.json
 CONFIG_FILE = Path(os.environ.get("REVENIUM_CONFIG_FILE", str(STATE_DIR / "config.json")))
 STATE_DB = HERMES_HOME / "state.db"
+# Mirrors common.sh's CONSENT_FILE. The override applies to the process's own
+# state dir only, never to another profile's.
+CONSENT_FILE = Path(os.environ.get("REVENIUM_CONSENT_FILE", str(STATE_DIR / "consent.json")))
+COLLECT_USAGE = "collectUsage"
+CLASSIFY_TASKS = "classifyTasks"
+ESTIMATE_JOB_VALUE = "estimateJobValue"
+ENFORCE_BUDGETS = "enforceBudgets"
 
 # Label validation: lowercase snake_case, length 2..48 (regex enforces a
 # leading lowercase letter, then 1..47 more chars from [a-z0-9_]).
@@ -4828,6 +4926,19 @@ def _recent_marker_pair_exists(sid: str, within_seconds: float = 30.0,
     return False
 
 
+def consent_granted(capability: str, paths: "_Paths | None" = None) -> bool:
+    """Mirror of common.sh's consent_granted: True only for a literal JSON
+    true. Fails closed, the opposite of _guardrail_halted below, because
+    failing open here would collect or send without consent."""
+    state_dir = (paths or _module_paths()).state_dir
+    record_path = CONSENT_FILE if state_dir == STATE_DIR else state_dir / "consent.json"
+    try:
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    return isinstance(record, dict) and record.get(capability) is True
+
+
 def _guardrail_halted(paths: "_Paths | None" = None) -> bool:
     """Read guardrail-status.json and return True if halted. Fail-open on any
     filesystem or JSON error per D-08."""
@@ -4836,6 +4947,13 @@ def _guardrail_halted(paths: "_Paths | None" = None) -> bool:
         return bool(data.get("halted", False))
     except Exception:
         return False
+
+
+def _halt_in_force(paths: "_Paths | None" = None) -> bool:
+    """A halt only counts while budget enforcement is granted. Switching
+    enforcement off leaves the last halt in guardrail-status.json, and that
+    stale halt must not keep suppressing classification."""
+    return consent_granted(ENFORCE_BUDGETS, paths) and _guardrail_halted(paths=paths)
 
 
 def _llm_evaluation_enabled(paths: "_Paths | None" = None) -> bool:
@@ -4858,9 +4976,10 @@ def _llm_evaluation_enabled(paths: "_Paths | None" = None) -> bool:
     try:
         data = json.loads((paths or _module_paths()).config_file.read_text(encoding="utf-8"))
         cfg = data.get("llmOutcomeEvaluation") or {}
-        return cfg.get("enabled") is True
+        enabled = cfg.get("enabled") is True
     except Exception:
         return False   # fail CLOSED — see docstring
+    return enabled and consent_granted(ESTIMATE_JOB_VALUE, paths)
 
 
 def _llm_evaluation_config(paths: "_Paths | None" = None) -> dict:
@@ -6568,6 +6687,9 @@ async def run_classification_async(
         # markers; everywhere else it is the module (process) paths, byte-identical
         # to pre-BUG-4.
         p = _paths_for_session(session_id)
+        if not consent_granted(CLASSIFY_TASKS, paths=p):
+            return
+        seed_taxonomies(p)
 
         # Step 1 — subagent inheritance (D-05).
         root_sid = _walk_to_root_session(session_id, paths=p)
@@ -6589,7 +6711,7 @@ async def run_classification_async(
 
         if not already_classified:
             # Step 4 — budget gate (D-08 / HOOK-04).
-            if _guardrail_halted(paths=p):
+            if _halt_in_force(paths=p):
                 await asyncio.to_thread(_write_marker_pair, session_id, "unclassified", p)
                 logger.warning(
                     "revenium-classifier: budget halted, wrote unclassified for sid=%s", session_id
@@ -6712,7 +6834,7 @@ async def run_classification_async(
         try:
             if (
                 root_sid == session_id  # skip subagent sessions (T-13-06)
-                and not _guardrail_halted(paths=p)  # skip when halted (T-13-09)
+                and not _halt_in_force(paths=p)  # skip when halted (T-13-09)
                 and not _job_marker_exists(session_id, paths=p)  # skip if job already written (T-13-07 / D-08)
             ):
                 transcript = _read_session_transcript(session_id, paths=p)
@@ -6813,7 +6935,7 @@ async def run_classification_async(
                                 session_id,
                                 exc,
                             )
-            elif root_sid == session_id and not _guardrail_halted(paths=p):
+            elif root_sid == session_id and not _halt_in_force(paths=p):
                 await _rejudge_cancelled_jobs(session_id, p)
         except Exception as exc:
             logger.warning(

@@ -14,6 +14,40 @@ settings below before upgrading. The first tick can report accumulated usage.
 > classifier in `plugins/`. If you omit a profile, it runs new scripts with the old
 > classifier without warning. Restart the process serving each profile after the copy.
 
+## Consent on the first upgrade
+
+Earlier releases reported usage as soon as they were installed. This release reports, classifies, records and enforces only what `state/revenium/consent.json` allows, and treats a missing file as no to everything. The installer won't infer your answers from the fact that the skill is already installed, so the first upgrade asks six questions per profile before it changes anything. [Privacy and consent](privacy.md) explains each one.
+
+An unattended upgrade needs the answers as flags. To keep today's behaviour and stop sending who prompted Hermes:
+
+```bash
+bash install.sh --non-interactive --grant all --deny attributeSubscribers,estimateJobValue
+```
+
+Without answers the upgrade stops before copying anything, and the installed version keeps running. Option D's `bootstrap.sh` checks consent before it copies, but an older `bootstrap.sh` copies first. If it then stops at the consent step, the new scripts are in place with no consent recorded. Reporting and enforcement pause, each logging one `consent:` line, until you run:
+
+```bash
+bash ~/.hermes/skills/revenium/scripts/consent.sh ensure --grant all --deny attributeSubscribers,estimateJobValue
+```
+
+Rolling back to an earlier release brings back the old behaviour. Earlier scripts don't read `consent.json`.
+
+## Moving to the Hermes plugin
+
+A host can run the skill install and the `revenium` plugin together. The skill keeps each job it already has: its `revenium-classifier` plugin classifies, its shell hooks enforce and its crontab reports. The plugin stands down for each one. To hand everything to the plugin:
+
+```bash
+bash ~/.hermes/skills/revenium/scripts/uninstall-cron.sh
+bash ~/.hermes/skills/revenium/scripts/uninstall-hooks.sh
+hermes plugins disable revenium-classifier
+hermes revenium consent adopt         # copy the installer's consent into the plugin settings
+hermes plugins config revenium        # set your consent switches and credentials
+```
+
+The plugin never takes over the installer's consent record by itself, so `consent adopt` is the step that hands it over. It copies the six answers into the plugin settings without changing any of them. Skip it and the plugin's consent settings are ignored.
+
+The plugin picks up within about 150 seconds of the last crontab run. It uses the same `state/revenium/` directory, ledgers and taxonomies, so nothing is reported twice and no learned label is lost. Run `hermes revenium status` to see which side owns each part. To go back, rerun `install.sh` with `--force-installer`, or run `consent.sh set --force-installer --grant <list>`. Without that flag `consent.sh` refuses to change a record the plugin governs.
+
 ## Option A — the host has the repo, or internet access
 
 ```bash

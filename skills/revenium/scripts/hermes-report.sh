@@ -42,6 +42,7 @@ if ! command -v python3 >/dev/null 2>&1; then
   warn "python3 not found — skipping metering."
   exit 0
 fi
+exit_without_consent reportToRevenium "completion metering"
 if [[ ! -f "${STATE_DB}" ]]; then
   warn "Hermes state.db not found at ${STATE_DB} — skipping."
   exit 0

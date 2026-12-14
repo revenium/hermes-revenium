@@ -12,6 +12,10 @@ but doesn't install it on a host.
 
 ## Install paths
 
+### The Hermes plugin
+
+The same directory, `skills/revenium/`, is also a Hermes plugin named `revenium`. It isn't in the Hermes catalog yet. Once it is, `hermes plugins install revenium` gives you classification, reporting and budgets without the bootstrap, the crontab or shell hooks in `config.yaml`. The [plugin README](../skills/revenium/README.md) covers setup. The main difference: the plugin reports only while a Hermes process is running, because a plugin can't install a crontab entry.
+
 ### Option 1: `hermes skills install` (recommended)
 
 Run both commands from the default profile. Check `HERMES_HOME` first. If it points to a named profile, the second command can replace that profile's plugin with the default profile's copy. Use the [fleet instructions](fleet.md) for named profiles.
@@ -120,6 +124,15 @@ gateway restart fails, restart it manually to load the plugin.
 | `--profile <name>`, `--all-profiles` | Configure multiple profiles. See [Multi-profile installs](fleet.md) |
 | `--shadow-mode` | Create rules that observe usage without blocking it. Metering still reports usage. |
 | `--skip-guardrails`, `--skip-cron`, `--no-restart` | Omit a step |
+| `--grant <list>`, `--deny <list>` | Answer the consent questions without a prompt. See below |
+| `--consent-only` | Record consent for every target profile and stop |
+
+The installer asks for consent before it changes anything: whether to record usage, classify work, report to Revenium, include who prompted Hermes, enforce budgets and estimate job value. [Privacy and consent](privacy.md) explains each one. Without a terminal, pass the answers as flags or the installer stops with nothing changed:
+
+```bash
+bash ~/.hermes/skills/revenium/scripts/install.sh --non-interactive \
+  --grant all --deny attributeSubscribers,estimateJobValue
+```
 
 To customize a step, run the corresponding script below instead of `install.sh`.
 

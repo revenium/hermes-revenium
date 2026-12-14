@@ -19,7 +19,7 @@ You'll need [Hermes Agent](https://hermes-agent.nousresearch.com/docs/), Git, Ba
 
 These commands target the default profile. Run both in the same shell with `HERMES_HOME` unset or set to `"$HOME/.hermes"`. Otherwise the default installer can replace a named profile's plugin. For [multiple profiles](docs/fleet.md), pass `--profile <name>` for each or `--all-profiles` to the second command.
 
-The first command installs the skill. The second downloads the runtime from GitHub, configures credentials and budget rules, installs the classifier and shell hooks, schedules a worker every minute and attempts to restart the gateway. Review [what leaves the host](#what-leaves-the-host) first.
+The first command installs the skill. The second asks what it may collect and send, then downloads the runtime from GitHub, configures credentials and budget rules, installs the classifier and shell hooks, schedules a worker every minute and attempts to restart the gateway. Review [what leaves the host](#what-leaves-the-host) first. Without a terminal, pass your answers with `--grant` and `--deny` ([installation](docs/installation.md#set-up-guardrails-cron-and-hooks)).
 
 ```bash
 hermes skills install revenium/hermes-revenium/skills/revenium
@@ -33,6 +33,10 @@ For a trial, append `--shadow-mode` to the second command when creating rules. S
 1. Start a Hermes session and approve the hooks when prompted. They won't run until you do.
 2. Have Hermes run a tool. For the default profile, run `bash ~/.hermes/skills/revenium/scripts/hooks-status.sh` in your terminal. Exit code `0` means the hooks are registered and the tool hook recorded activity in the last hour.
 3. After the next worker cycle, look for the matching transaction in Revenium. If you only see the event locally, [check the worker](docs/operations.md).
+
+### The Hermes plugin
+
+`skills/revenium/` is also a Hermes plugin named `revenium`, built for the Hermes plugin catalog. It isn't listed yet. It runs the same scripts without the bootstrap, crontab or shell hooks, but it reports only while Hermes is running. See the [plugin README](skills/revenium/README.md).
 
 ## What happens at the budget limit?
 
@@ -61,7 +65,9 @@ A passing test tells you the fix worked for that case. It doesn't tell you how m
 
 ## What leaves the host
 
-The classifier can send session excerpts to your configured model provider to identify tasks and jobs. Optional value estimation also uses a model. The worker reads local Hermes usage data and uses the Revenium CLI to report usage, tool events and job outcomes. Job names, failure reasons and tool errors can contain sensitive text. Review [configuration](docs/configuration.md) and [how it works](docs/how-it-works.md) before enabling reporting on a shared host.
+This integration sends nothing until you allow it. Recording, classification, reporting, subscriber identity, budgets and value estimation each have their own consent, and a missing answer counts as no.
+
+With classification on, session excerpts go to your configured model provider to name tasks and jobs, and your provider bills those calls. With reporting on, the worker uses the Revenium CLI to send token counts, session titles, task labels, job names, failure reasons and tool events. Titles, job names, failure reasons and tool errors can contain text from your work. [Privacy and consent](docs/privacy.md) lists every field, where it's stored and how to turn each one off.
 
 ## Architecture
 
@@ -109,7 +115,7 @@ flowchart LR
 
 ## What's actually installed
 
-The [classifier plugin](skills/revenium/plugins/revenium-classifier/README.md) alone can't report usage to Revenium or enforce budgets. The [full installation](docs/installation.md) adds the worker and hooks. The skill tells Hermes how to check for a halt if the hooks aren't available.
+The [classifier plugin](skills/revenium/plugins/revenium-classifier/README.md) alone can't report usage to Revenium or enforce budgets. The [full installation](docs/installation.md) adds the worker and hooks. The [`revenium` plugin](skills/revenium/README.md) runs both from inside Hermes instead. The skill tells Hermes how to check for a halt if the hooks aren't available.
 
 ## Documentation
 

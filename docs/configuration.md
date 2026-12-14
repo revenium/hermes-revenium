@@ -6,6 +6,8 @@ Keep skill settings in `~/.hermes/state/revenium/config.json`. Use `revenium con
 to store credentials in `~/.config/revenium/config.yaml`. The Revenium CLI manages that
 file. The skill never reads or writes it directly.
 
+Consent comes first. Nothing in this page takes effect for a capability whose consent is off. See [Privacy and consent](privacy.md). The Hermes plugin keeps its own settings and credentials in Hermes (`hermes plugins config revenium`) and reads `config.json` for everything else on this page.
+
 ## `config.json`
 
 ```json

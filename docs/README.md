@@ -5,7 +5,7 @@
 ## Getting started
 
 1. [Install the skill and runtime](installation.md). If you use [multiple profiles](fleet.md), check each profile separately.
-2. [Configure reporting and guardrails](configuration.md). Review [subscriber attribution](subscriber-attribution.md) before associating activity with individual users.
+2. [Configure reporting and guardrails](configuration.md). Review [privacy and consent](privacy.md) and [subscriber attribution](subscriber-attribution.md) before associating activity with individual users.
 3. [Verify the installation](operations.md). If you're updating an existing host, follow the [upgrade instructions](upgrading.md).
 
 ## Installed files
@@ -16,7 +16,8 @@
 | Shell hooks | `skills/revenium/scripts/` | `pre_llm_call` supplies the halt instruction, `pre_tool_call` blocks tools and `post_tool_call` records tool events. |
 | Worker | `skills/revenium/scripts/cron.sh` | Reports usage and refreshes budget status. |
 | Skill | `skills/revenium/SKILL.md` | Tells the agent how to check for a halt if hooks aren't available. |
-| Local state | `state/revenium/` | Stores budget snapshots, event queues, classifications and reporting ledgers separately from the installed code. |
+| Local state | `state/revenium/` | Stores consent, budget snapshots, event queues, classifications and reporting ledgers separately from the installed code. |
+| Hermes plugin | `plugins/revenium/` | The catalog alternative to the rows above: the same scripts and classifier, run from inside Hermes. See the [plugin README](../skills/revenium/README.md). |
 
 The worker retains assessments in `job-assessments/` for 90 days by default (`REVENIUM_ASSESSMENT_RETENTION_DAYS`) and markers for 30 days. It doesn't automatically prune `revenium-aux.ledger`. To preview a correction, use `scripts/correct-assessment.sh --dry-run` from the skill directory. Applying a correction appends a local record and a remote revision through `revenium jobs outcome-update`. It leaves the original intact.
 
@@ -40,7 +41,7 @@ A model can estimate how much a job was worth without knowing whether anyone use
 
 ## For contributors
 
-Start with [Contributing](../CONTRIBUTING.md) and the [Hermes plugin interface](plugin-interface.md). These records cover individual tests and design decisions. Results from one host or tenant don't establish coverage on another.
+Start with [Contributing](../CONTRIBUTING.md) and the [Hermes plugin interface](plugin-interface.md). The draft [catalog submission](catalog/submission.md) lists what a Hermes reviewer needs to know. These records cover individual tests and design decisions. Results from one host or tenant don't establish coverage on another.
 
 | Question | Evidence |
 |---|---|

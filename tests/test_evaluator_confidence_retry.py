@@ -239,12 +239,15 @@ def _baseline_plugin_dir():
     Fails loudly when the commit is unreachable; CI checks out with full history.
     """
     if _BASELINE_DIR[0] is None:
-        old_classifier = subprocess.run(
-            ['git', 'show', f'{BASELINE_SHA}:skills/revenium/plugins/revenium-classifier/classifier.py'],
-            cwd=ROOT, check=True, capture_output=True).stdout
         target = Path(tempfile.mkdtemp(prefix='cay-baseline-')) / 'revenium-classifier'
         shutil.copytree(PLUGIN, target, ignore=shutil.ignore_patterns('__pycache__'))
-        (target / 'classifier.py').write_bytes(old_classifier)
+        # The modules that import names from classifier.py come from the same
+        # commit, so the baseline package imports what that classifier defines.
+        for name in ('classifier.py', '__init__.py', 'api_event_spool.py'):
+            old_source = subprocess.run(
+                ['git', 'show', f'{BASELINE_SHA}:skills/revenium/plugins/revenium-classifier/{name}'],
+                cwd=ROOT, check=True, capture_output=True).stdout
+            (target / name).write_bytes(old_source)
         _BASELINE_DIR[0] = target
     return _BASELINE_DIR[0]
 

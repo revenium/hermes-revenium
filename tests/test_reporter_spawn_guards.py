@@ -156,7 +156,12 @@ REAL_PYTHON3 = sys.executable
 # This fixture's single session is on its first, cold tick, so it still pays
 # the per-session spawns AND the two memo spawns. With REVENIUM_REPORTER_MEMO=
 # disabled it spawns exactly 19, the pre-memo ceiling.
-NO_MARKER_SPAWN_CEILING = 21
+#
+# The consent gate (2026-12-14) raises it to 22: exit_without_consent reads
+# consent.json once per run, before the session loop, so reporting stops the
+# moment consent is withdrawn. Like the memo spawns it does not scale with
+# session count.
+NO_MARKER_SPAWN_CEILING = 22
 
 
 def _write_python_spawn_shim(bin_dir, spawn_log_path):

@@ -445,6 +445,7 @@ class RepositoryTests(unittest.TestCase):
             SKILL / 'scripts' / 'tool-event-report.sh',  # Phase 15 — tool-event reporter
             SKILL / 'scripts' / 'outcome-metrics-report.sh',  # quick-260919 — ROI outcome-metric appends
             SKILL / 'scripts' / 'declare-baseline.sh',  # quick-261029-tyq — operator-only baselines + overhead
+            SKILL / 'scripts' / 'consent.sh',           # marketplace — explicit consent record for installs
             SKILL / 'scripts' / 'install-plugin.sh',    # Closes tap-install plugin-discovery gap
             SKILL / 'scripts' / 'install.sh',           # quick-260606 — one-command end-to-end installer
             SKILL / 'scripts' / 'hooks-status.sh',      # Diagnose hooks-registered-but-inert footgun
@@ -474,6 +475,11 @@ class RepositoryTests(unittest.TestCase):
             # repo-only doc as the vehicle.
             SKILL / 'scripts' / 'subscriber-names.sh',
             # Phase 6 — on_session_end classifier plugin (HOOK-01, HOOK-11)
+            # The catalog plugin: skills/revenium/ itself, loaded as `revenium`.
+            SKILL / 'plugin.yaml',
+            SKILL / '__init__.py',
+            SKILL / 'README.md',
+            SKILL / 'revenium_hermes' / 'plugin.py',
             SKILL / 'plugins' / 'revenium-classifier' / 'plugin.yaml',
             SKILL / 'plugins' / 'revenium-classifier' / '__init__.py',
             SKILL / 'plugins' / 'revenium-classifier' / 'classifier.py',
@@ -1156,6 +1162,9 @@ esac
                     'PATH': f'{bindir}:/usr/bin:/bin:/usr/sbin:/sbin',
                     'HERMES_HOME': hermes_home,
                     'REVENIUM_STATE_DIR': os.path.join(hermes_home, 'state', 'revenium'),
+                    # The operator has already answered the consent step; this
+                    # test is about the credential confirmation that follows.
+                    'REVENIUM_CONSENT_FILE': os.environ['REVENIUM_CONSENT_FILE'],
                 }
                 env.update(extra_env or {})
                 return subprocess.run(
@@ -2685,6 +2694,9 @@ exit 0
         # never hardcoded in cron.sh or hermes-report.sh.
         self.assertIn('LOCK_FILE=', text)
         self.assertIn('cron.lock', text)
+        self.assertIn('CONSENT_FILE=', text)
+        self.assertIn('consent.json', text)
+        self.assertIn('CRON_HEARTBEAT_FILE=', text)
         # Phase 7 D-13: new v1.1 job-tracking state paths declared only in common.sh.
         self.assertIn('JOBS_LEDGER_FILE=', text)
         self.assertIn('revenium-jobs.ledger', text)
