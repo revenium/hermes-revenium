@@ -42,12 +42,16 @@ class TickPlan:
 class PipelineScheduler:
     """One per Hermes home. `plan` decides each tick from fresh settings, so
     revoking consent or removing a credential takes effect on the next tick
-    without a restart."""
+    without a restart. `refresh` runs first on every tick, even one the
+    crontab owns, because a crontab pipeline reads the consent.json it keeps
+    current."""
 
     def __init__(self, paths: StatePaths, cron_script: Path, plan: Callable[[], TickPlan],
                  runner: Optional[Callable[..., subprocess.CompletedProcess]] = None,
-                 clock: Callable[[], float] = time.time) -> None:
+                 clock: Callable[[], float] = time.time,
+                 refresh: Callable[[], None] = lambda: None) -> None:
         self._paths = paths
+        self._refresh = refresh
         self._cron_script = cron_script
         self._plan = plan
         self._runner = runner or subprocess.run
@@ -77,6 +81,10 @@ class PipelineScheduler:
 
     def tick(self) -> str:
         now = self._clock()
+        try:
+            self._refresh()
+        except Exception as exc:
+            logger.warning("revenium: consent refresh failed: %s", type(exc).__name__)
         if crontab_owns_pipeline(self._paths.cron_heartbeat_file, now):
             return self._record(now, "skipped", "crontab owns the pipeline")
         last = read_json(self._paths.plugin_runtime_file)

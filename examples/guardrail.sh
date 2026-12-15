@@ -7,7 +7,8 @@ trap 'rm -rf "$work"' EXIT
 export HOME="$work" HERMES_HOME="$work/.hermes"
 export REVENIUM_STATE_DIR="$HERMES_HOME/state/revenium"
 mkdir -p "$REVENIUM_STATE_DIR"
-unset REVENIUM_GUARDRAIL_STATUS_FILE REVENIUM_MARKERS_DIR
+unset REVENIUM_GUARDRAIL_STATUS_FILE REVENIUM_MARKERS_DIR REVENIUM_CONSENT_FILE
+printf '%s\n' '{"enforceBudgets": true, "schemaVersion": 1, "source": "installer"}' > "$REVENIUM_STATE_DIR/consent.json"
 for halted in false true; do
   if [[ "$halted" == false ]]; then
     printf '%s\n' '{"halted":false}' > "$REVENIUM_STATE_DIR/guardrail-status.json"

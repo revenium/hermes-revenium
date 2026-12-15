@@ -131,7 +131,9 @@ ensure_consent() {
   if [[ "${REVENIUM_FLEET_CHILD:-}" != "1" ]] \
      && { [[ "${ALL_PROFILES}" == "true" ]] || (( ${#SELECTED_PROFILES[@]} > 0 )); }; then
     local pname phome want w
-    while IFS=$'\t' read -r pname phome; do
+    # The list comes in on fd 3 so consent.sh keeps the terminal as stdin and
+    # can prompt.
+    while IFS=$'\t' read -r pname phome <&3; do
       [[ -z "${pname}" ]] && continue
       if (( ${#SELECTED_PROFILES[@]} > 0 )); then
         want=false
@@ -141,7 +143,7 @@ ensure_consent() {
       step "Consent for profile '${pname}'"
       HERMES_HOME="${phome}" REVENIUM_STATE_DIR="${phome}/state/revenium" "${consent_cmd[@]}" \
         || die "Consent for profile '${pname}' is not recorded. Nothing was changed."
-    done < <(hermes_profile_homes)
+    done 3< <(hermes_profile_homes)
   else
     step "Consent"
     "${consent_cmd[@]}" || die "Consent is not recorded. Nothing was changed."

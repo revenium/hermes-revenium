@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import subprocess
 from pathlib import Path
 from typing import Any, Mapping, Optional
@@ -18,6 +19,9 @@ logger = logging.getLogger("revenium_hermes")
 
 # The timeout install-hooks.sh registers for the same scripts.
 HOOK_TIMEOUT_SECONDS = 5
+STDERR_MAX_LINES = 5
+STDERR_LINE_MAX_CHARS = 500
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 _TOP_LEVEL_KEYS = frozenset({"tool_name", "args", "session_id", "parent_session_id"})
 
 
@@ -60,6 +64,15 @@ def parse_response(event: str, stdout: str) -> Optional[dict]:
     return None
 
 
+def forward_stderr(script: Path, stderr: str) -> None:
+    """The budget hooks emit their warn-band line only on stderr; the gateway
+    log is where a plugin user can see it. Sanitised and bounded so a hook
+    cannot forge or flood log records."""
+    lines = [_CONTROL_CHARS.sub("", line).strip() for line in (stderr or "").splitlines()]
+    for line in [line for line in lines if line][:STDERR_MAX_LINES]:
+        logger.warning("revenium: %s: %s", script.name, line[:STDERR_LINE_MAX_CHARS])
+
+
 def run_hook_script(script: Path, event: str, kwargs: Mapping[str, Any], env: Mapping[str, str],
                     profile: str = "") -> Optional[dict]:
     """Fail open: a missing script, a timeout or any error allows the call,
@@ -80,4 +93,5 @@ def run_hook_script(script: Path, event: str, kwargs: Mapping[str, Any], env: Ma
     except Exception as exc:
         logger.warning("revenium: %s could not run (%s); allowing the call", script.name, type(exc).__name__)
         return None
+    forward_stderr(script, completed.stderr)
     return parse_response(event, completed.stdout)

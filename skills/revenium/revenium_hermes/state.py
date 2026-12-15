@@ -41,8 +41,25 @@ class StatePaths:
     def hermes_config_file(self) -> Path:
         return self.hermes_home / "config.yaml"
 
+    @property
+    def agent_name(self) -> str:
+        """The AGENT dimension, as default_agent_name_for_profile in common.sh
+        derives it. Like REVENIUM_STATE_DIR, the process's own override
+        applies only to the process's own home."""
+        override = os.environ.get("REVENIUM_AGENT_NAME")
+        if override and self.hermes_home == _process_home():
+            return override
+        if self.hermes_home.parent.name == "profiles" and self.hermes_home.name:
+            return f"Hermes-{self.hermes_home.name}"
+        return "Hermes"
+
     def script_env(self) -> dict:
-        return {"HERMES_HOME": str(self.hermes_home), "REVENIUM_STATE_DIR": str(self.state_dir)}
+        return {"HERMES_HOME": str(self.hermes_home), "REVENIUM_STATE_DIR": str(self.state_dir),
+                "REVENIUM_AGENT_NAME": self.agent_name}
+
+
+def _process_home() -> Path:
+    return Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes")
 
 
 def resolve_paths(hermes_home: Path) -> StatePaths:
@@ -50,8 +67,7 @@ def resolve_paths(hermes_home: Path) -> StatePaths:
     multiplexed gateway never points two profiles at one state dir."""
     home = Path(hermes_home)
     override = os.environ.get("REVENIUM_STATE_DIR")
-    process_home = Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes")
-    if override and home == process_home:
+    if override and home == _process_home():
         return StatePaths(hermes_home=home, state_dir=Path(override))
     return StatePaths(hermes_home=home, state_dir=home / "state" / "revenium")
 
@@ -89,11 +105,14 @@ def write_json_atomic(path: Path, data: dict, mode: int = 0o600) -> None:
         raise
 
 
-def sync_consent(paths: StatePaths, granted: dict) -> bool:
+def sync_consent(paths: StatePaths, granted: dict, adopt_installer: bool = False) -> bool:
     """Make consent.json match the plugin settings. Writes only on change, so
     a hook firing on every tool call does not rewrite the file. Returns True
-    when it wrote."""
+    when it wrote. An installer record is converted only by the explicit
+    adoption path: callers decide ownership from a cache that can be stale."""
     current = read_json(paths.consent_file)
+    if current.get("source") == "installer" and not adopt_installer:
+        return False
     if current.get("source") == "plugin" and all(current.get(k) is v for k, v in granted.items()):
         return False
     record = dict(granted)

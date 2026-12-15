@@ -1,5 +1,6 @@
 """Keep the catalog manifest and the README demo in sync with the plugin."""
 import ast
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -27,6 +28,9 @@ class DiscoveryTests(unittest.TestCase):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         command = ["bash", "examples/guardrail.sh"]
         self.assertIn("```bash\n" + " ".join(command) + "\n```", readme)
-        result = subprocess.check_output(command, cwd=ROOT, text=True, timeout=30)
+        # tests/__init__.py exports a suite-wide REVENIUM_CONSENT_FILE that
+        # grants everything, which would hide a demo that never grants consent.
+        env = {k: v for k, v in os.environ.items() if k != "REVENIUM_CONSENT_FILE"}
+        result = subprocess.check_output(command, cwd=ROOT, text=True, timeout=30, env=env)
         self.assertIn('halted=true  {"action": "block"}', result)
         self.assertIn("```text\n" + result + "```", readme)

@@ -139,7 +139,7 @@ class ReveniumPlugin:
         the right profile's secrets in scope."""
         paths = resolve_paths(self._home_resolver())
         snapshot = self._snapshot(paths)
-        if snapshot.plugin_governs_consent:
+        if self._plugin_governs_consent(paths):
             sync_consent(paths, snapshot.consent)
         with self._lock:
             self._contexts[str(paths.hermes_home)] = contextvars.copy_context()
@@ -175,7 +175,8 @@ class ReveniumPlugin:
         with self._lock:
             if self._unloaded or key in self._schedulers:
                 return
-            scheduler = self._scheduler_factory(paths, self.scripts_dir / "cron.sh", lambda: self._plan(paths))
+            scheduler = self._scheduler_factory(paths, self.scripts_dir / "cron.sh", lambda: self._plan(paths),
+                                                 refresh=lambda: self._refresh_consent(paths))
             self._schedulers[key] = scheduler
         scheduler.start()
 
@@ -185,24 +186,12 @@ class ReveniumPlugin:
         The reads therefore run inside the context captured by this home's
         latest hook, and the tick is skipped when that cannot be shown to
         resolve to this home."""
-        key = str(paths.hermes_home)
-        with self._lock:
-            stored = self._contexts.get(key)
         waiting = TickPlan(False, WAITING_FOR_TURN)
-        if stored is None:
+        settings = self._read_captured_settings(paths)
+        if settings is None:
             return waiting
-        try:
-            home, consent, credentials = stored.copy().run(self._read_profile_settings)
-        except Exception:
-            return waiting
-        if Path(home) != paths.hermes_home:
-            return waiting
-        with self._lock:
-            self._snapshots[key] = Snapshot(
-                taken_at=time.time(), consent=consent, credentials=credentials,
-                plugin_governs_consent=self._plugin_governs_consent(paths))
-        if self._plugin_governs_consent(paths):
-            sync_consent(paths, consent)
+        consent, credentials = settings
+        self._store_and_sync(paths, consent, credentials)
         recorded = read_json(paths.consent_file)
         if not (recorded.get("reportToRevenium") is True or recorded.get("enforceBudgets") is True):
             return TickPlan(False, "reporting and budget enforcement are off")
@@ -212,6 +201,35 @@ class ReveniumPlugin:
         if tools:
             return TickPlan(False, "not on PATH: " + ", ".join(tools))
         return TickPlan(True, "", credentials.env)
+
+    def _refresh_consent(self, paths: StatePaths) -> None:
+        """The scheduler's per-tick consent refresh, which runs even when the
+        crontab owns the pipeline. Same fail-closed rules as the plan."""
+        settings = self._read_captured_settings(paths)
+        if settings is not None:
+            self._store_and_sync(paths, *settings)
+
+    def _read_captured_settings(self, paths: StatePaths):
+        key = str(paths.hermes_home)
+        with self._lock:
+            stored = self._contexts.get(key)
+        if stored is None:
+            return None
+        try:
+            home, consent, credentials = stored.copy().run(self._read_profile_settings)
+        except Exception:
+            return None
+        if Path(home) != paths.hermes_home:
+            return None
+        return consent, credentials
+
+    def _store_and_sync(self, paths: StatePaths, consent: dict, credentials: Credentials) -> None:
+        governs = self._plugin_governs_consent(paths)
+        with self._lock:
+            self._snapshots[str(paths.hermes_home)] = Snapshot(
+                taken_at=time.time(), consent=consent, credentials=credentials, plugin_governs_consent=governs)
+        if governs:
+            sync_consent(paths, consent)
 
     def _read_profile_settings(self):
         return (self._home_resolver(), consent_from_settings(self.ctx.get_config),
@@ -330,7 +348,7 @@ class ReveniumPlugin:
         try:
             for setting, capability in CONSENT_SETTINGS.items():
                 self.ctx.set_config(setting, granted[capability])
-            sync_consent(paths, granted)
+            sync_consent(paths, granted, adopt_installer=True)
         except Exception as exc:
             print(f"Could not adopt the installer's consent: {exc}. The installer's record is still in force.")
             return 1

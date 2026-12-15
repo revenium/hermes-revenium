@@ -75,8 +75,8 @@ class FakeCtx:
 class RecordingScheduler:
     created: list = []
 
-    def __init__(self, paths, cron_script, plan):
-        self.paths, self.cron_script, self.plan = paths, cron_script, plan
+    def __init__(self, paths, cron_script, plan, refresh=None):
+        self.paths, self.cron_script, self.plan, self.refresh = paths, cron_script, plan, refresh
         self.started = self.stopped = False
         RecordingScheduler.created.append(self)
 
@@ -294,6 +294,57 @@ class ConsentTests(PluginHarness):
         ctx, _, _ = self.load({"classify_tasks": True})
         ctx.fire("pre_llm_call", session_id="s1")
         self.assertEqual(before, (self.state / "consent.json").read_bytes())
+
+
+class ConsentOwnershipRaceTests(PluginHarness):
+    def test_a_handback_inside_the_settings_cache_window_is_not_overwritten_by_the_next_hook(self):
+        ctx, _, _ = self.load({"report_to_revenium": True})
+        ctx.fire("pre_llm_call", session_id="s1")
+        self.assertEqual("plugin", self.consent()["source"])
+        installer = {**{c: False for c in CAPABILITIES}, "enforceBudgets": True,
+                     "schemaVersion": 1, "source": "installer"}
+        (self.state / "consent.json").write_text(json.dumps(installer))
+        before = (self.state / "consent.json").read_bytes()
+        ctx.fire("pre_llm_call", session_id="s1")
+        self.assertEqual(before, (self.state / "consent.json").read_bytes())
+
+    def test_sync_consent_refuses_an_installer_record_unless_adoption_is_explicit(self):
+        _, _, module = self.load({})
+        state = sys.modules[module.__name__.rsplit(".", 1)[0] + ".state"]
+        paths = state.resolve_paths(self.home)
+        self.state.mkdir(parents=True)
+        (self.state / "consent.json").write_text(json.dumps({"enforceBudgets": True, "source": "installer"}))
+        before = (self.state / "consent.json").read_bytes()
+        self.assertFalse(state.sync_consent(paths, {"enforceBudgets": False}))
+        self.assertEqual(before, (self.state / "consent.json").read_bytes())
+        self.assertTrue(state.sync_consent(paths, {"enforceBudgets": False}, adopt_installer=True))
+        self.assertEqual("plugin", self.consent()["source"])
+
+
+class ConsentRefreshTests(PluginHarness):
+    def test_the_schedulers_refresh_applies_a_switch_off_settings_change_to_consent_json(self):
+        ctx, _, _ = self.load({**GRANT_ALL, **CREDENTIALS})
+        ctx.fire("pre_llm_call", session_id="s1")
+        self.assertIs(True, self.consent()["reportToRevenium"])
+        ctx.settings["report_to_revenium"] = False
+        RecordingScheduler.created[0].refresh()
+        self.assertIs(False, self.consent()["reportToRevenium"])
+
+    def test_the_refresh_leaves_an_installer_record_alone(self):
+        self.state.mkdir(parents=True)
+        installer = {**{c: True for c in CAPABILITIES}, "source": "installer"}
+        (self.state / "consent.json").write_text(json.dumps(installer))
+        ctx, _, _ = self.load({"report_to_revenium": False})
+        ctx.fire("pre_llm_call", session_id="s1")
+        RecordingScheduler.created[0].refresh()
+        self.assertEqual(installer, self.consent())
+
+    def test_the_refresh_writes_nothing_without_a_captured_context_for_the_home(self):
+        _, plugin, module = self.load({"report_to_revenium": True})
+        state = sys.modules[module.__name__.rsplit(".", 1)[0] + ".state"]
+        other = state.resolve_paths(self.tmp / "other")
+        plugin._refresh_consent(other)
+        self.assertFalse((self.tmp / "other").exists())
 
 
 class ProfileIsolationTests(PluginHarness):
@@ -660,6 +711,31 @@ class BudgetsActionTests(PluginHarness):
         self.assertNotIn("stdout", kwargs)
         self.assertNotIn(SECRET, " ".join(argv) + out)
 
+    def test_a_named_profile_creates_its_rules_under_its_own_agent_name(self):
+        work = self.tmp / "profiles" / "work"
+        runner = self.Runner()
+        ctx, _, _ = self.load(CREDENTIALS, home=work, command_runner=runner)
+        args = SimpleNamespace(action="budgets", hard_limit="50", period="MONTHLY", shadow_mode=False,
+                               autonomous=False, interactive=False)
+        with mock.patch("builtins.print"):
+            ctx.cli["revenium"][1](args)
+        self.assertEqual("Hermes-work", runner.calls[0][1]["env"]["REVENIUM_AGENT_NAME"])
+
+    def test_script_env_names_the_agent_after_the_profile_home(self):
+        _, _, module = self.load({})
+        state = sys.modules[module.__name__.rsplit(".", 1)[0] + ".state"]
+        names = {name: state.resolve_paths(home).script_env()["REVENIUM_AGENT_NAME"]
+                 for name, home in (("default", self.home), ("work", self.tmp / "profiles" / "work"))}
+        self.assertEqual({"default": "Hermes", "work": "Hermes-work"}, names)
+
+    def test_an_agent_name_in_the_process_environment_applies_only_to_the_process_home(self):
+        _, _, module = self.load({})
+        state = sys.modules[module.__name__.rsplit(".", 1)[0] + ".state"]
+        with mock.patch.dict(os.environ, {"REVENIUM_AGENT_NAME": "Custom"}):
+            own = state.resolve_paths(self.home).script_env()["REVENIUM_AGENT_NAME"]
+            other = state.resolve_paths(self.tmp / "profiles" / "work").script_env()["REVENIUM_AGENT_NAME"]
+        self.assertEqual(("Custom", "Hermes-work"), (own, other))
+
     def test_budgets_return_the_scripts_exit_code(self):
         code, _, _ = self.budgets(runner=self.Runner(returncode=7), hard_limit="5", period="DAILY")
         self.assertEqual(7, code)
@@ -837,6 +913,27 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual("ok", self.make(plan).tick())
         self.assertEqual(1, len(self.runs))
 
+    def test_the_consent_refresh_runs_even_when_the_crontab_owns_the_tick(self):
+        refreshed = []
+        scheduler = self.scheduler_mod.PipelineScheduler(
+            self.paths, self.tmp / "cron.sh", lambda: self.scheduler_mod.TickPlan(True, "", {}),
+            runner=self.runner, clock=lambda: 10_000.0, refresh=lambda: refreshed.append(True))
+        (self.paths.state_dir / "cron-heartbeat").write_text("9900")
+        self.assertEqual("skipped", scheduler.tick())
+        self.assertEqual([True], refreshed)
+        self.assertEqual([], self.runs)
+        self.assertEqual("crontab owns the pipeline",
+                         json.loads(self.paths.plugin_runtime_file.read_text())["lastSkipReason"])
+
+    def test_a_failing_refresh_never_stops_the_tick(self):
+        def boom():
+            raise RuntimeError("settings unreadable")
+        scheduler = self.scheduler_mod.PipelineScheduler(
+            self.paths, self.tmp / "cron.sh", lambda: self.scheduler_mod.TickPlan(True, "", {}),
+            runner=self.runner, clock=lambda: 10_000.0, refresh=boom)
+        with self.assertLogs("revenium_hermes", level="WARNING"):
+            self.assertEqual("ok", scheduler.tick())
+
     def test_a_tick_marks_itself_as_the_plugin_runner_and_keeps_the_key_out_of_its_record(self):
         plan = self.scheduler_mod.TickPlan(True, "", {"REVENIUM_API_KEY": SECRET})
         self.make(plan).tick()
@@ -861,6 +958,46 @@ class SchedulerTests(unittest.TestCase):
         record = json.loads(self.paths.plugin_runtime_file.read_text())
         self.assertEqual("missing REVENIUM_API_KEY", record["lastSkipReason"])
         self.assertEqual([], self.runs)
+
+
+class HookStderrTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="revenium-hookerr-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        sys.path.insert(0, str(SKILL))
+        self.addCleanup(sys.path.remove, str(SKILL))
+        self.addCleanup(lambda: [sys.modules.pop(k) for k in list(sys.modules)
+                                 if k == "revenium_hermes" or k.startswith("revenium_hermes.")])
+        from revenium_hermes import hook_bridge
+        self.bridge = hook_bridge
+
+    def run_script(self, body):
+        script = self.tmp / "pre_llm_call.sh"
+        script.write_text("cat >/dev/null\n" + body)
+        return self.bridge.run_hook_script(script, "pre_llm_call", {"session_id": "s1"}, {})
+
+    def test_a_warn_band_line_on_stderr_reaches_the_plugin_log(self):
+        with self.assertLogs("revenium_hermes", level="WARNING") as logs:
+            self.run_script("echo 'revenium: budget Monthly is at 91% of its limit' >&2\necho '{}'\n")
+        self.assertEqual(1, len(logs.records))
+        self.assertIn("budget Monthly is at 91%", logs.output[0])
+
+    def test_stderr_is_stripped_of_control_characters_and_bounded(self):
+        body = ("printf 'ok\\033[31m red\\a end\\n' >&2\n"
+                "printf 'x%.0s' $(seq 1 900) >&2; echo >&2\n"
+                "for i in 1 2 3 4 5 6 7 8; do echo \"line $i\" >&2; done\n")
+        with self.assertLogs("revenium_hermes", level="WARNING") as logs:
+            self.run_script(body)
+        messages = [r.getMessage() for r in logs.records]
+        self.assertEqual(self.bridge.STDERR_MAX_LINES, len(messages))
+        self.assertTrue(all(not any(ord(c) < 32 or ord(c) == 127 for c in m) for m in messages), messages)
+        self.assertIn("ok[31m red end", messages[0])
+        self.assertTrue(all(len(m) <= 500 + len("revenium: pre_llm_call.sh: ") for m in messages))
+        self.assertTrue(any(m.endswith("x" * 500) for m in messages))
+
+    def test_a_silent_hook_logs_nothing(self):
+        with self.assertNoLogs("revenium_hermes", level="WARNING"):
+            self.run_script("echo '{}'\n")
 
 
 class ClassifierProfileConsentTests(unittest.TestCase):

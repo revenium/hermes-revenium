@@ -328,6 +328,20 @@ class InstallerConsentTests(ScriptHarness):
             self.assertFalse((home / "plugins").exists(), name)
         self.assertEqual([], self.cli_calls())
 
+    def test_the_fleet_consent_loop_leaves_stdin_to_consent_sh_so_it_can_prompt(self):
+        self.make_profiles()
+        scripts = self.tmp / "scripts-copy"
+        shutil.copytree(SCRIPTS, scripts)
+        seen = self.tmp / "stdin-seen"
+        (scripts / "consent.sh").write_text(
+            f'#!/bin/bash\nprintf "%s|%s\\n" "${{HERMES_HOME##*/}}" "$(cat)" >> "{seen}"\n')
+        result = subprocess.run(["bash", str(scripts / "install.sh"), "--all-profiles", "--consent-only",
+                                 "--non-interactive"], capture_output=True, text=True, env=self.env(),
+                                stdin=subprocess.DEVNULL, timeout=120)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        lines = seen.read_text().splitlines()
+        self.assertEqual([".hermes|", "home|", "work|"], sorted(lines))
+
     def test_consent_only_with_profile_records_only_that_profile(self):
         homes = self.make_profiles()
         result = self.run_script("install.sh", args=("--profile", "work", "--consent-only", "--non-interactive",
