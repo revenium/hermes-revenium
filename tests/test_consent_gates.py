@@ -512,3 +512,43 @@ class RefusedConsentLeavesNoStateTests(ScriptHarness):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BudgetSetupMessageTests(ScriptHarness):
+    """The setup message must say whether a rule was created or an existing one reused."""
+
+    def fake_cli(self, existing_rules):
+        rules = json.dumps(existing_rules)
+        fake = self.bin / "revenium"
+        fake.write_text(textwrap.dedent(f"""\
+            #!/bin/bash
+            echo "$*" >> "{self.cli_log}"
+            for a in "$@"; do [[ "$a" == "--help" ]] && exit 0; done
+            case "$*" in
+              "config show"*) echo "Team ID:    TEAM01" ;;
+              *"budget-rules list"*) echo '{rules}' ;;
+              *"budget-rules create"*) echo '{{"id": "NEW01"}}' ;;
+              *) echo '{{}}' ;;
+            esac
+            """))
+        fake.chmod(0o755)
+
+    def setup_budget(self):
+        return self.run_script("setup-guardrails.sh", args=("--hard-limit", "5", "--period", "DAILY"),
+                               REVENIUM_TEAM_ID="TEAM01", REVENIUM_AGENT_NAME="Hermes")
+
+    def test_an_adopted_rule_is_reported_as_reused_not_created(self):
+        self.fake_cli([{"id": "OLD01", "name": "Existing", "windowType": "DAILY", "groupBy": None,
+                        "filters": [{"dimension": "AGENT", "operator": "IS", "value": "Hermes"}]}])
+        result = self.setup_budget()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("Reusing existing rule OLD01. config.json updated.", result.stdout)
+        self.assertNotIn("Created rule", result.stdout)
+        self.assertFalse(any("budget-rules create" in call for call in self.cli_calls()))
+
+    def test_a_new_rule_is_still_reported_as_created(self):
+        self.fake_cli([])
+        result = self.setup_budget()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("Created rule NEW01. config.json updated.", result.stdout)
+        self.assertNotIn("Reusing", result.stdout)

@@ -370,6 +370,7 @@ fi
 # ---------------------------------------------------------------------------
 RULE_EXIT=0
 RULE_ID=""
+RULE_REUSED=false
 
 create_rule() {
   local rule_name="$1"
@@ -405,6 +406,7 @@ EOF
     existing_id=$(printf '%s' "${existing_ids_raw}" | tr -d '[:space:]')
     RULE_ID="${existing_id}"
     RULE_EXIT=0
+    RULE_REUSED=true
     local _get_json log_existing_name
     _get_json=$(revenium guardrails budget-rules get "${RULE_ID}" --output json 2>/dev/null) || _get_json=""
     log_existing_name=$(GET_JSON="${_get_json}" python3 - <<'PY'
@@ -441,6 +443,7 @@ ${existing_ids_raw}
 EOF
     RULE_ID="${first_id}"
     RULE_EXIT=0
+    RULE_REUSED=true
     info "Adopting first existing rule ${RULE_ID} — skipping duplicate creation"
     return
   fi
@@ -871,7 +874,11 @@ run_default() {
 
   info "config.json now contains ruleIds=[${RULE_ID}]"
   migration_notify_reset
-  echo "Created rule ${RULE_ID}. config.json updated."
+  if [[ "${RULE_REUSED}" == "true" ]]; then
+    echo "Reusing existing rule ${RULE_ID}. config.json updated."
+  else
+    echo "Created rule ${RULE_ID}. config.json updated."
+  fi
 }
 
 # ---------------------------------------------------------------------------

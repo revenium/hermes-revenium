@@ -854,6 +854,21 @@ class DiagnosticsTests(PluginHarness):
         self.assertNotIn("missing", url_line)
         self.assertEqual("set", json.loads(with_url)["credentials"]["REVENIUM_API_URL"])
 
+    def test_status_warns_when_the_api_url_lacks_the_profitstream_path(self):
+        ctx, _, module = self.load({"report_to_revenium": True, **CREDENTIALS})
+
+        def url_warnings(url):
+            ctx.settings["api_url"] = url
+            with mock.patch.object(module, "missing_tools", return_value=[]):
+                _, out = self.run_status(ctx)
+            return [step for step in json.loads(out)["nextSteps"] if "/profitstream" in step]
+
+        self.assertEqual(1, len(url_warnings("https://api.dev.example.io")))
+        self.assertEqual(1, len(url_warnings("https://api.dev.example.io/")))
+        self.assertEqual([], url_warnings("https://api.dev.example.io/profitstream"))
+        self.assertEqual([], url_warnings("https://api.dev.example.io/profitstream/"))
+        self.assertEqual([], url_warnings(""))
+
     def installer_owned_host(self, heartbeat):
         self.state.mkdir(parents=True)
         (self.state / "consent.json").write_text(json.dumps(

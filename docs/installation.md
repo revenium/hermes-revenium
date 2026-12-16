@@ -152,7 +152,8 @@ revenium config set owner-id  <OWNER_ID>
 On each interactive run, `install.sh` shows the current `revenium` CLI settings in
 brackets: API URL, API key, Team ID, Tenant ID and Owner ID. Press Enter to keep a value
 or type a replacement. Check the API URL even if all four credentials are set. A URL for
-the wrong environment can cause `HTTP 403` when you create a guardrail rule.
+the wrong environment can cause `HTTP 403` when you create a guardrail rule. The URL includes
+the `/profitstream` path. Without it every call fails with "Resource not found".
 
 ### Guardrail budget rules
 
