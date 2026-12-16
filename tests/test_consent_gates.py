@@ -510,8 +510,6 @@ class RefusedConsentLeavesNoStateTests(ScriptHarness):
         self.assertTrue((home / "state" / "revenium" / "consent.json").is_file())
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class BudgetSetupMessageTests(ScriptHarness):
@@ -552,3 +550,7 @@ class BudgetSetupMessageTests(ScriptHarness):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn("Created rule NEW01. config.json updated.", result.stdout)
         self.assertNotIn("Reusing", result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

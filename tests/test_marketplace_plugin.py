@@ -869,15 +869,29 @@ class DiagnosticsTests(PluginHarness):
         self.assertEqual([], url_warnings("https://api.dev.example.io/profitstream/"))
         self.assertEqual([], url_warnings(""))
 
-    def installer_owned_host(self, heartbeat):
+    def test_status_explains_an_api_url_that_cannot_be_parsed(self):
+        ctx, _, module = self.load({"report_to_revenium": True, **CREDENTIALS, "api_url": "https://[api.example.io"})
+        with mock.patch.object(module, "missing_tools", return_value=[]):
+            code, out = self.run_status(ctx)
+        steps = json.loads(out)["nextSteps"]
+        self.assertEqual(0, code)
+        self.assertEqual(1, len([step for step in steps if "not a valid URL" in step]))
+
+    def installer_owned_host(self, heartbeat, settings=None):
         self.state.mkdir(parents=True)
         (self.state / "consent.json").write_text(json.dumps(
             {"reportToRevenium": True, "enforceBudgets": True, "source": "installer"}))
         if heartbeat:
             (self.state / "cron-heartbeat").write_text(str(int(time.time())))
-        ctx, _, module = self.load({})
+        ctx, _, module = self.load(settings or {})
         with mock.patch.object(module, "missing_tools", return_value=[]):
             return self.run_status(ctx)
+
+    def test_a_crontab_owned_install_ignores_the_unused_plugin_api_url(self):
+        code, out = self.installer_owned_host(heartbeat=True, settings={"api_url": "https://api.dev.example.io"})
+        report = json.loads(out)
+        self.assertEqual((0, False), (code, report["credentialsUsed"]))
+        self.assertEqual([], [step for step in report["nextSteps"] if "API URL" in step])
 
     def test_a_crontab_owned_install_is_ready_without_plugin_credentials(self):
         code, out = self.installer_owned_host(heartbeat=True)
