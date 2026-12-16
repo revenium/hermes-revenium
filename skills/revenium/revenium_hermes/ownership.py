@@ -41,15 +41,15 @@ def legacy_shell_hook_registered(paths: StatePaths, event: str, load_yaml=None, 
 
 
 def _default_yaml_loader():
-    import hermes_yaml
-    return hermes_yaml.safe_load
+    from hermes_yaml import safe_load
+    return safe_load
 
 
 def _candidate_commands(config: dict, event: str) -> list:
     hooks = config.get("hooks")
     entries = hooks.get(event) if isinstance(hooks, dict) else None
     suffix = f"revenium/scripts/{event}.sh"
-    return [entry["command"] for entry in entries or []
+    return [entry["command"].strip() for entry in entries or []
             if isinstance(entry, dict) and entry.get("matcher") is None
             and isinstance(entry.get("command"), str)
             and any(token.endswith(suffix) for token in entry["command"].split())]

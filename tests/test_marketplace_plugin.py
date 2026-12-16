@@ -733,6 +733,14 @@ class OwnershipTests(PluginHarness):
                     self.assertIsNone(result)
                     run.assert_not_called()
 
+    def test_an_allowlisted_command_matches_after_hermes_strips_its_whitespace(self):
+        ctx, _, module = self.load({"enforce_budgets": True})
+        padded = {"command": "  " + self.LEGACY.format("pre_tool_call") + " "}
+        patch, _ = self.legacy_hooks({"hooks": {"pre_tool_call": [padded]}}, [self.approval("pre_tool_call")])
+        with patch, mock.patch.object(module, "run_hook_script") as run:
+            self.assertIsNone(ctx.fire("pre_tool_call", session_id="s1", tool_name="terminal", args={}))
+        run.assert_not_called()
+
     def test_without_a_legacy_hook_the_plugin_runs_each_script(self):
         for hook in ("pre_llm_call", "pre_tool_call", "post_tool_call"):
             with self.subTest(hook=hook):
