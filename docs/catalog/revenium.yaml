@@ -1,8 +1,8 @@
 # Draft entry for NousResearch/hermes-agent plugin-catalog/revenium.yaml.
-# Not submitted. Replace the sha with the release candidate's full commit SHA.
+# Not submitted. The sha pins the release candidate on main.
 name: revenium
 repo: https://github.com/revenium/hermes-revenium
-sha: REPLACE-WITH-40-CHAR-RELEASE-CANDIDATE-SHA
+sha: e9b01da4fef70e0f92dad959563da4828260774b
 subdir: skills/revenium
 description: 'Revenium cost reporting and budgets for Hermes. Everything is off until you switch it on in
   hermes plugins config. Classification sends session excerpts (up to about 6,000 characters) to your own
