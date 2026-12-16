@@ -4,11 +4,13 @@ from __future__ import annotations
 import json
 import time
 from typing import Iterable
+from urllib.parse import urlparse
 
 from .settings import CONSENT_SETTINGS, Credentials
 from .state import StatePaths
 
 PLUGIN = "revenium"
+API_BASE_PATH = "/profitstream"
 
 
 def build_report(*, paths: StatePaths, consent: dict, recorded_consent: dict, credentials: Credentials,
@@ -34,6 +36,10 @@ def build_report(*, paths: StatePaths, consent: dict, recorded_consent: dict, cr
         steps.append("Your consent settings changed. The change applies at the next turn or within a minute.")
     if needs_credentials and not credentials.complete:
         steps.append(f"Add {', '.join(credentials.missing)} with `hermes plugins config {PLUGIN}`.")
+    url_problem = _api_url_problem(credentials.env.get("REVENIUM_API_URL", ""))
+    if url_problem and not crontab_owner:
+        steps.append(f"{url_problem} Use the full base URL, for example https://api.revenium.ai{API_BASE_PATH}, "
+                     f"with `hermes plugins config {PLUGIN}`.")
     if wants_revenium and missing:
         steps.append(f"Install {', '.join(missing)} and make sure Hermes can find it on PATH.")
     if legacy_hooks:
@@ -60,6 +66,18 @@ def build_report(*, paths: StatePaths, consent: dict, recorded_consent: dict, cr
         "lastRun": _describe_run(runtime),
         "nextSteps": steps,
     }
+
+
+def _api_url_problem(api_url: str) -> str:
+    if not api_url:
+        return ""
+    try:
+        path = urlparse(api_url).path
+    except ValueError:
+        return "The Revenium API URL is not a valid URL, so every call will fail."
+    if path.rstrip("/").endswith(API_BASE_PATH):
+        return ""
+    return f"The Revenium API URL has no {API_BASE_PATH} path, so every call will fail with \"Resource not found\"."
 
 
 def _describe_run(runtime: dict) -> str:

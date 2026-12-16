@@ -28,7 +28,7 @@ hermes plugins enable revenium
 hermes plugins config revenium
 ```
 
-`hermes plugins config` lists each switch with what it sends. The Desktop shows the same settings under Plugins. Turn on what you want, then add your API key, Team ID, Tenant ID and User ID from [app.revenium.ai](https://app.revenium.ai/connections) if you're reporting or enforcing budgets. The API key goes to Hermes' secret store, not `config.yaml`.
+`hermes plugins config` lists each switch with what it sends. The Desktop shows the same settings under Plugins. Turn on what you want, then add your API key, Team ID, Tenant ID and User ID from [app.revenium.ai](https://app.revenium.ai/connections) if you're reporting or enforcing budgets. The API key goes to Hermes' secret store, not `config.yaml`. Leave the API URL empty unless you report to another environment. If you set it, include the `/profitstream` path, for example `https://api.revenium.ai/profitstream`. Without that path every call fails with "Resource not found", and `hermes revenium status` warns you.
 
 Restart the gateway or your Hermes session so the plugin loads.
 

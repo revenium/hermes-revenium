@@ -90,4 +90,6 @@ config_schema:
     type: str
     default: ""
     label: Revenium API URL
-    description: Leave empty for the revenium CLI default.
+    description: >-
+      Leave empty for the revenium CLI default. Otherwise use the full API base URL,
+      including the /profitstream path, for example https://api.revenium.ai/profitstream.
