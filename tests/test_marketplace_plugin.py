@@ -14,8 +14,10 @@ import json
 import logging
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
+import textwrap
 import threading
 import time
 import unittest
@@ -176,9 +178,10 @@ class PluginHarness(unittest.TestCase):
     def consent(self) -> dict:
         return json.loads((self.state / "consent.json").read_text())
 
-    def write_halt(self):
-        self.state.mkdir(parents=True, exist_ok=True)
-        (self.state / "guardrail-status.json").write_text(json.dumps({
+    def write_halt(self, state=None):
+        state = state or self.state
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "guardrail-status.json").write_text(json.dumps({
             "halted": True,
             "haltedRule": {"name": "daily", "metricType": "TOTAL_COST", "windowType": "DAILY",
                            "currentValue": 12, "hardLimit": 10},
@@ -677,24 +680,75 @@ class PipelineTests(PluginHarness):
         self.assertEqual(self.tmp / "profiles" / "work" / "state" / "revenium", other.state_dir)
 
 
+def existing_rule(agent="Hermes"):
+    return {"id": "OLD01", "name": "Existing", "windowType": "DAILY", "groupBy": None,
+            "filters": [{"dimension": "AGENT", "operator": "IS", "value": agent}]}
+
+
+class RealSetupRunner:
+    """Stands in for the plugin's command runner by running setup-guardrails.sh
+    for real against a fake `revenium` CLI that records its calls."""
+
+    def __init__(self, test, rules, stdin=""):
+        self.stdin, self.completed, self.outcome_path = stdin, None, None
+        self.bin = test.tmp / ".local" / "bin"
+        self.bin.mkdir(parents=True, exist_ok=True)
+        self.cli_log = test.tmp / "revenium-calls.log"
+        fake = self.bin / "revenium"
+        fake.write_text(textwrap.dedent(f"""\
+            #!/bin/bash
+            echo "$*" >> "{self.cli_log}"
+            for a in "$@"; do [[ "$a" == "--help" ]] && exit 0; done
+            case "$*" in
+              "config show"*) echo "Team ID:    TEAM01" ;;
+              *"budget-rules list"*) echo '{json.dumps(rules)}' ;;
+              *"budget-rules create"*) echo '{{"id": "NEW01"}}' ;;
+              *) echo '{{}}' ;;
+            esac
+            """))
+        fake.chmod(0o755)
+        self.env_overrides = {"HOME": str(test.tmp), "PATH": f"{self.bin}:/usr/bin:/bin"}
+        # $HOME/.local/bin is where ensure_path cannot be shadowed. Anywhere
+        # else a real revenium CLI on the host would run with real credentials.
+        resolved = subprocess.run(
+            ["bash", "-c", 'source "$1/common.sh"; ensure_path; command -v revenium', "_",
+             str(test.plugin_dir / "scripts")],
+            capture_output=True, text=True, env={**os.environ, **self.env_overrides}).stdout.strip()
+        if resolved != str(fake):
+            raise RuntimeError(f"scripts would run {resolved!r}, not the fake CLI; refusing to continue")
+
+    def __call__(self, argv, env=None, check=False):
+        self.outcome_path = env["REVENIUM_SETUP_OUTCOME_FILE"]
+        self.completed = subprocess.run(argv, env={**env, **self.env_overrides}, input=self.stdin,
+                                        capture_output=True, text=True, timeout=120, check=False)
+        return self.completed
+
+    def cli_calls(self):
+        return self.cli_log.read_text().splitlines() if self.cli_log.exists() else []
+
+
 class BudgetsActionTests(PluginHarness):
     class Runner:
-        def __init__(self, returncode=0):
-            self.returncode, self.calls = returncode, []
+        def __init__(self, returncode=0, outcome="completed"):
+            self.returncode, self.outcome, self.calls, self.outcome_paths = returncode, outcome, [], []
 
         def __call__(self, argv, **kwargs):
             self.calls.append((list(argv), kwargs))
+            if self.outcome is not None:
+                path = kwargs["env"]["REVENIUM_SETUP_OUTCOME_FILE"]
+                Path(path).write_text(self.outcome)
+                self.outcome_paths.append(path)
             return SimpleNamespace(returncode=self.returncode)
 
-    def budgets(self, settings=None, runner=None, **flags):
+    def budgets(self, settings=None, runner=None, home=None, **flags):
         runner = runner or self.Runner()
-        ctx, _, _ = self.load({**CREDENTIALS, **(settings or {})}, command_runner=runner)
+        self.ctx, _, _ = self.load({**CREDENTIALS, **(settings or {})}, command_runner=runner, home=home)
         args = SimpleNamespace(action="budgets", hard_limit=None, period=None, shadow_mode=False,
                                autonomous=False, interactive=False)
         for key, value in flags.items():
             setattr(args, key, value)
         with mock.patch("builtins.print") as printed:
-            code = ctx.cli["revenium"][1](args)
+            code = self.ctx.cli["revenium"][1](args)
         return code, "\n".join(str(c.args[0]) for c in printed.call_args_list), runner
 
     def script(self):
@@ -784,6 +838,51 @@ class BudgetsActionTests(PluginHarness):
                                   autonomous=True)
         self.assertEqual(1, code)
         self.assertEqual(before, (self.state / "config.json").read_bytes())
+
+    def test_cancelling_at_the_existing_rule_prompt_leaves_autonomous_mode_off(self):
+        before = self.write_config({"ruleIds": ["OLD01"], "autonomousMode": False})
+        runner = RealSetupRunner(self, [existing_rule()], stdin="c\n")
+        code, out, _ = self.budgets(runner=runner, interactive=True, autonomous=True)
+        self.assertEqual(0, code)
+        self.assertIn("Cancelled.", runner.completed.stdout)
+        self.assertEqual(before, (self.state / "config.json").read_bytes())
+        self.assertEqual("", out)
+        self.assertFalse(any("budget-rules create" in c or "budget-rules delete" in c
+                             for c in runner.cli_calls()))
+        self.assertFalse(Path(runner.outcome_path).exists())
+
+    def test_an_exit_zero_that_never_reports_completed_changes_nothing(self):
+        for outcome in (None, "cancelled"):
+            with self.subTest(outcome=outcome):
+                before = self.write_config({"ruleIds": ["r1"], "autonomousMode": False})
+                code, out, runner = self.budgets(runner=self.Runner(outcome=outcome), interactive=True,
+                                                 autonomous=True)
+                self.assertEqual(0, code)
+                self.assertEqual(before, (self.state / "config.json").read_bytes())
+                self.assertEqual("", out)
+                self.assertFalse(any(Path(p).exists() for p in runner.outcome_paths))
+
+    def test_a_failed_interactive_setup_changes_nothing(self):
+        before = self.write_config({"ruleIds": ["r1"], "autonomousMode": False})
+        code, out, _ = self.budgets(runner=self.Runner(returncode=1), interactive=True, autonomous=True)
+        self.assertEqual(1, code)
+        self.assertEqual(before, (self.state / "config.json").read_bytes())
+        self.assertEqual("", out)
+
+    def test_a_finished_default_setup_with_autonomous_enables_blocking_whether_the_rule_is_made_or_reused(self):
+        for name, rules in (("created", []), ("reused", [existing_rule("Hermes-reused")])):
+            with self.subTest(name):
+                home = self.tmp / "profiles" / name
+                state = home / "state" / "revenium"
+                code, _, _ = self.budgets({"enforce_budgets": True}, runner=RealSetupRunner(self, rules),
+                                          home=home, hard_limit="5", period="DAILY", autonomous=True)
+                self.assertEqual(0, code)
+                config = json.loads((state / "config.json").read_text())
+                self.assertEqual(True, config["autonomousMode"])
+                self.assertEqual(["OLD01" if rules else "NEW01"], config["ruleIds"])
+                self.write_halt(state)
+                verdict = self.ctx.fire("pre_tool_call", session_id="s1", tool_name="terminal", args={})
+                self.assertEqual("block", verdict["action"])
 
     def test_next_steps_say_when_rules_exist_but_nothing_can_block_yet(self):
         self.write_config({"ruleIds": ["r1"]})

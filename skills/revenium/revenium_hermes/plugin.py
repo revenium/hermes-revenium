@@ -6,6 +6,7 @@ import logging
 import os
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from dataclasses import dataclass
@@ -27,6 +28,8 @@ WAITING_FOR_TURN = "waiting for a turn in this profile"
 REQUIRED_TOOLS = ("bash", "python3", "sqlite3", "revenium")
 CLASSIFIER_HOOKS = ("on_session_end", "on_session_finalize", "post_llm_call", "post_api_request")
 SCRIPT_HOOKS = ("pre_llm_call", "pre_tool_call", "post_tool_call")
+SETUP_OUTCOME_ENV = "REVENIUM_SETUP_OUTCOME_FILE"
+SETUP_COMPLETED = "completed"
 # How long a settings snapshot is reused. Hooks fire on every tool call and
 # each settings read parses config.yaml.
 SETTINGS_TTL_SECONDS = 5
@@ -312,14 +315,33 @@ class ReveniumPlugin:
         if getattr(args, "shadow_mode", False):
             argv.append("--shadow-mode")
         env = {**os.environ, **credentials.env, **paths.script_env()}
-        code = self._command_runner(argv, env=env, check=False).returncode
-        if code == 0 and getattr(args, "autonomous", False):
+        code, outcome = self._run_setup_script(argv, env)
+        if code != 0 or outcome != SETUP_COMPLETED:
+            return code
+        if getattr(args, "autonomous", False):
             config = read_json(paths.config_file)
             config["autonomousMode"] = True
             write_json_atomic(paths.config_file, config, mode=0o600)
-        if code == 0:
-            self._print_budget_next_steps(paths)
+        self._print_budget_next_steps(paths)
         return code
+
+    def _run_setup_script(self, argv, env) -> tuple:
+        """A cancel and a finished setup both exit 0, so the script reports
+        which one happened through a file this method owns."""
+        fd, path = tempfile.mkstemp(prefix="revenium-setup-outcome-")
+        os.close(fd)
+        try:
+            code = self._command_runner(argv, env={**env, SETUP_OUTCOME_ENV: path}, check=False).returncode
+            try:
+                outcome = Path(path).read_text(encoding="utf-8").strip()
+            except Exception:
+                outcome = ""
+            return code, outcome
+        finally:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
 
     def _print_budget_next_steps(self, paths: StatePaths) -> None:
         if read_json(paths.config_file).get("autonomousMode") is not True:
