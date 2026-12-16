@@ -51,11 +51,21 @@
 #                      Works in both one-process-per-profile and multiplexed
 #                      single-gateway modes (user-guide/multi-profile-gateways.md).
 #   --profile <name>   Fleet install for the named profile only (repeatable).
+#   --grant <list>     Record consent for these capabilities (comma-separated, or
+#                      all). See consent.sh. Without --grant/--deny the installer
+#                      asks on a terminal and stops before changing anything when
+#                      it cannot ask.
+#   --deny <list>      Record a refusal for these capabilities.
+#   --force-installer  Take consent back from the revenium plugin settings
+#                      (consent.sh refuses to change a plugin-managed record).
+#   --consent-only     Record consent for every target profile, then exit.
+#                      bootstrap.sh runs this before it replaces any script.
 #   --help             Show this help and exit.
 
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DEFER_STATE_DIRS=true
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/common.sh"
 
@@ -75,8 +85,10 @@ NO_RESTART="false"
 RECONFIGURE="false"
 ALL_PROFILES="false"
 SELECTED_PROFILES=()
+CONSENT_FLAGS=()
+CONSENT_ONLY="false"
 
-usage() { sed -n '2,51p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,63p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -93,6 +105,9 @@ while [[ $# -gt 0 ]]; do
     --all-profiles) ALL_PROFILES="true"; shift ;;
     --profile) SELECTED_PROFILES+=("${2:?--profile requires a name}"); shift 2 ;;
     --profile=*) SELECTED_PROFILES+=("${1#--profile=}"); shift ;;
+    --grant|--deny) CONSENT_FLAGS+=("$1" "${2:?$1 requires a list}"); shift 2 ;;
+    --force-installer) CONSENT_FLAGS+=("--force-installer"); shift ;;
+    --consent-only) CONSENT_ONLY="true"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "ERROR: unknown flag: $1 (try --help)" >&2; exit 2 ;;
   esac
@@ -103,6 +118,42 @@ say()  { echo "$*"; }
 step() { echo ""; echo "▸ $*"; }
 ok()   { echo "  ✓ $*"; }
 die()  { echo "" >&2; echo "  ✗ $*" >&2; exit 1; }
+
+# ---------------------------------------------------------------------------
+# 0. Consent, before anything is changed
+# ---------------------------------------------------------------------------
+# An upgrade must not infer consent from an existing install, and must not
+# silently stop a working one. So every target profile gets an explicit
+# answer here, or the installer stops while the old scripts still run.
+ensure_consent() {
+  local consent_cmd=(bash "${SCRIPT_DIR}/consent.sh" ensure ${CONSENT_FLAGS[@]+"${CONSENT_FLAGS[@]}"})
+  [[ "${NON_INTERACTIVE}" == "true" ]] && consent_cmd+=(--no-prompt)
+  if [[ "${REVENIUM_FLEET_CHILD:-}" != "1" ]] \
+     && { [[ "${ALL_PROFILES}" == "true" ]] || (( ${#SELECTED_PROFILES[@]} > 0 )); }; then
+    local pname phome want w
+    # The list comes in on fd 3 so consent.sh keeps the terminal as stdin and
+    # can prompt.
+    while IFS=$'\t' read -r pname phome <&3; do
+      [[ -z "${pname}" ]] && continue
+      if (( ${#SELECTED_PROFILES[@]} > 0 )); then
+        want=false
+        for w in "${SELECTED_PROFILES[@]}"; do [[ "${w}" == "${pname}" ]] && want=true; done
+        ${want} || continue
+      fi
+      step "Consent for profile '${pname}'"
+      HERMES_HOME="${phome}" REVENIUM_STATE_DIR="${phome}/state/revenium" "${consent_cmd[@]}" \
+        || die "Consent for profile '${pname}' is not recorded. Nothing was changed."
+    done 3< <(hermes_profile_homes)
+  else
+    step "Consent"
+    "${consent_cmd[@]}" || die "Consent is not recorded. Nothing was changed."
+  fi
+}
+
+ensure_consent
+if [[ "${CONSENT_ONLY}" == "true" ]]; then
+  exit 0
+fi
 
 # ---------------------------------------------------------------------------
 # 1. Preflight
@@ -251,6 +302,7 @@ if [[ "${REVENIUM_FLEET_CHILD:-}" != "1" ]] \
   [[ -n "${ORGANIZATION_NAME}" ]] && child_flags+=(--organization-name "${ORGANIZATION_NAME}")
   [[ "${NON_INTERACTIVE}" == "true" ]] && child_flags+=(--non-interactive)
   [[ "${SKIP_CRON}" == "true" ]] && child_flags+=(--skip-cron)
+  (( ${#CONSENT_FLAGS[@]} > 0 )) && child_flags+=("${CONSENT_FLAGS[@]}")
   # Per-profile guardrails only run non-interactively (a fleet must not prompt N
   # times). Without --hard-limit/--period, skip guardrails per child and tell the
   # operator to set them per profile with a distinct REVENIUM_AGENT_NAME.

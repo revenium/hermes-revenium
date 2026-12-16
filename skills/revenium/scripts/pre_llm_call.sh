@@ -24,6 +24,11 @@ ensure_path
 # because Hermes blocks on stdin before reading stdout (Pitfall 1 mitigation).
 payload="$(cat -)"
 
+if ! consent_granted enforceBudgets; then
+  printf '{}\n'
+  exit 0
+fi
+
 # Read guardrail status — multi-value extraction (halted + haltedRule in one call).
 # Fail-open: any exception prints HALTED=false (HOOK-04).
 HALTED_AND_RULE=$(GUARDRAIL_STATUS_FILE="${GUARDRAIL_STATUS_FILE}" python3 -c "
@@ -113,6 +118,9 @@ try:
 except Exception:
     print(UNRESOLVED_SID)
 " 2>/dev/null || echo "unresolved-session")
+    # The id becomes part of a flag-file path; the same CR-01 shape
+    # post_tool_call.sh enforces keeps a "/" or ".." out of it.
+    [[ "${SESSION_ID}" =~ ^[A-Za-z0-9_-]{1,128}$ ]] || SESSION_ID="unresolved-session"
 
     while IFS= read -r warn_line; do
       [[ -z "${warn_line}" ]] && continue
@@ -157,7 +165,7 @@ HARD_LIMIT="$(echo "${HALTED_AND_RULE}" | sed -n 's/^HARD_LIMIT=//p')"
 # The context string instructs the agent to emit the D-01 verbatim halt string and nothing else.
 # Pass field values via env vars for bash 3.2 compatibility (no ${VAR@Q}).
 RULE_NAME="${RULE_NAME}" METRIC_TYPE="${METRIC_TYPE}" WINDOW_TYPE="${WINDOW_TYPE}" \
-CURRENT_VALUE="${CURRENT_VALUE}" HARD_LIMIT="${HARD_LIMIT}" python3 -c "
+CURRENT_VALUE="${CURRENT_VALUE}" HARD_LIMIT="${HARD_LIMIT}" CLEAR_HALT_HINT="${CLEAR_HALT_HINT}" python3 -c "
 import json, os
 rule_name = os.environ['RULE_NAME']
 metric_type = os.environ['METRIC_TYPE']
@@ -167,7 +175,7 @@ hard_limit = os.environ['HARD_LIMIT']
 halt_str = (
     \"Guardrail halt active — rule '\" + rule_name + \"' (\" + metric_type + ', '
     + window_type + ') at ' + current_value + ' of ' + hard_limit
-    + ' hard-limit. To resume: \`bash ~/.hermes/skills/revenium/scripts/clear-halt.sh\`'
+    + ' hard-limit. To resume: \`bash ' + os.environ['CLEAR_HALT_HINT'] + '\`'
 )
 directive = (
     'GUARDRAIL HALT ACTIVE. Your response for this turn MUST be EXACTLY the following '

@@ -75,6 +75,13 @@ if ${need_fetch}; then
   [[ -d "${src}/scripts" && -d "${src}/plugins" ]] \
     || { echo "ERROR: cloned repo missing scripts/ or plugins/ at ${src}" >&2; exit 1; }
 
+  # Record consent with the fetched installer before copying, so a refusal or
+  # a non-interactive run without --grant/--deny leaves the old scripts running.
+  if ! bash "${src}/scripts/install.sh" --consent-only "$@"; then
+    echo "ERROR: consent is not recorded. The installed skill was not changed." >&2
+    exit 1
+  fi
+
   # Copy in. references/ + SKILL.md are already present from
   # `hermes skills install`; only scripts/ and plugins/ are added here.
   #

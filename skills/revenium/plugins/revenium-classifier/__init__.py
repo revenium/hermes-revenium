@@ -43,10 +43,26 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from .classifier import run_classification, MARKERS_READY_DIR, _paths_for_session
+from .classifier import (
+    CLASSIFY_TASKS,
+    MARKERS_READY_DIR,
+    _paths_for_session,
+    bind_host_llm,
+    consent_granted,
+    run_classification,
+)
 from .api_event_spool import spool_api_request
 
 logger = logging.getLogger("revenium_classifier")
+
+
+def _classification_allowed(session_id) -> bool:
+    """Without classifyTasks consent a classification hook writes nothing,
+    not even the .ready sentinel."""
+    try:
+        return bool(session_id) and consent_granted(CLASSIFY_TASKS, _paths_for_session(session_id))
+    except Exception:
+        return False
 
 
 def _write_sentinel(session_id) -> None:
@@ -116,7 +132,7 @@ def _on_session_end(
     to the on_session_end payload, keeping the plugin forward-compatible.
     """
     try:
-        if not session_id:
+        if not _classification_allowed(session_id):
             return
         if run_classification(
             session_id=session_id,
@@ -182,7 +198,7 @@ def _on_session_finalize(
     forward-compatible.
     """
     try:
-        if not session_id:
+        if not _classification_allowed(session_id):
             return
         if run_classification(
             session_id=session_id,
@@ -285,7 +301,7 @@ def _on_post_llm_call(
     to the post_llm_call payload, keeping the plugin forward-compatible.
     """
     try:
-        if not session_id:
+        if not _classification_allowed(session_id):
             return
         run_classification(
             session_id=session_id,
@@ -413,6 +429,7 @@ def register(ctx) -> None:
     No try/except — registration failure must surface to the plugin manager
     so operators see the unhealthy-plugin state at gateway-restart time.
     """
+    bind_host_llm(getattr(ctx, "llm", None))
     ctx.register_hook("on_session_end", _on_session_end)
     ctx.register_hook("on_session_finalize", _on_session_finalize)
     ctx.register_hook("post_llm_call", _on_post_llm_call)

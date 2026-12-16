@@ -127,6 +127,9 @@ class PerProfileGateTests(unittest.TestCase):
         profile_state.mkdir(parents=True)
         (profile_state / 'config.json').write_text(
             '{"llmOutcomeEvaluation":{"enabled":true}}')
+        # A profile's consent lives in its own state dir; the suite-wide
+        # REVENIUM_CONSENT_FILE covers only the process's own home.
+        (profile_state / 'consent.json').write_text('{"estimateJobValue": true}')
 
         mod = _load_classifier({
             'HERMES_HOME': str(home),

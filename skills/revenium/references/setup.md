@@ -41,7 +41,7 @@ Supported dimensions: AGENT, MODEL, PROVIDER, ORGANIZATION, CREDENTIAL, PRODUCT,
 
 ## Reconfigure flow
 
-Re-run `setup-guardrails.sh --interactive`. The script detects existing `ruleIds`, prints the current rules via `revenium guardrails budget-rules list` and prompts `[r]ecreate / [c]ancel`. The recreate path deletes every listed rule via `revenium guardrails budget-rules delete <id> --yes` and runs the fresh-install prompts. The cancel path exits 0 without changes. Hard-limit and period cannot be updated in place (the Revenium CLI's `budget-rules update` only supports `--name`); the recreate flow is the supported path for changing limits or periods.
+Re-run `setup-guardrails.sh --interactive`. The script detects existing `ruleIds`, prints the current rules via `revenium guardrails budget-rules list` and prompts `[r]ecreate / [c]ancel`. Choosing recreate deletes every listed rule with `revenium guardrails budget-rules delete <id> --yes` and starts the fresh-install prompts. Cancel exits 0 without changes. To change a hard limit or period, recreate the rule. The CLI's `budget-rules update` supports only `--name`.
 
 ## Auto-migration (legacy alertId installs)
 
@@ -65,9 +65,9 @@ bash ~/.hermes/skills/revenium/scripts/install.sh --all-profiles
 bash ~/.hermes/skills/revenium/scripts/install.sh --profile gtm --profile qa
 ```
 
-`--all-profiles` runs the full wiring (plugin, hooks, cron) once per profile with
+`--all-profiles` installs the plugin, hooks and cron once per profile with
 `HERMES_HOME` / `REVENIUM_STATE_DIR` / `REVENIUM_AGENT_NAME` set to that profile.
-The individual leaf scripts also accept the same flags:
+The individual installers accept the same flags:
 
 ```bash
 bash ~/.hermes/skills/revenium/scripts/install-cron.sh  --all-profiles
@@ -76,20 +76,17 @@ bash ~/.hermes/skills/revenium/scripts/install-hooks.sh --all-profiles --auto-ac
 
 ### Per-agent attribution (AGENT vs ORGANIZATION dimension)
 
-Each profile's completions attribute to a **distinct AGENT** so Revenium
-analytics separate spend per agent. `--all-profiles` defaults
+Revenium tracks spend by assigning each profile a distinct AGENT. `--all-profiles` defaults
 `REVENIUM_AGENT_NAME` to **`Hermes-<profile>`** for named profiles (and `Hermes`
-for the default profile). Override per profile by baking `REVENIUM_AGENT_NAME`
-into that profile's crontab env or the per-state `env` file.
+for the default profile). To override a name, set `REVENIUM_AGENT_NAME`
+in the profile's crontab environment or its state directory's `env` file.
 
-This is the **AGENT** dimension (`--agent` argv). It is **not** the same as the
-**ORGANIZATION** dimension. `organizationName` in `config.json` is the
-ORGANIZATION (a company/product like `tableforone`) and is threaded through
-completions, tool-events **and** `revenium jobs create` so a job and its
-transactions never land in different orgs. **Do not** set `organizationName` to
-an agent or profile name; that pollutes the ORGANIZATION dimension. The cron logs
-a `WARN` if `organizationName` looks like an agent name (`Hermes`, `Hermes-<x>`
-or the configured agent).
+The AGENT dimension (`--agent`) identifies the profile. For ORGANIZATION, set
+`organizationName` in `config.json` to the company or product (e.g. `tableforone`).
+Completions, tool events and `revenium jobs create` use the same organization so
+jobs and transactions stay together. **Do not** use an agent or profile name for
+`organizationName`. Cron logs a `WARN` if `organizationName` resembles an agent
+name (`Hermes`, `Hermes-<x>` or the configured agent).
 
 Set the ORGANIZATION in any of three ways:
 
@@ -105,24 +102,17 @@ the per-profile distinction is the AGENT, not the org.
 
 ### Squad grouping across the fleet (`REVENIUM_SQUAD_NAME`)
 
-The **SQUAD** dimension is a different grouping than AGENT and it is meant to
-**span** agents rather than mirror them. `--squad-id` is the root session id;
-it groups one root session with every subagent it dispatches into a single
-*execution*. The squad *name* is what the Revenium platform groups those
-executions into: a fleet or team identity, not a single agent's identity.
+Use SQUAD to group agents across a fleet or team. `--squad-id` is the root
+session id. It groups the root and its subagents into one execution. Revenium
+groups those executions by squad name.
 
-**Why a default install shows one squad per profile.** Without
-`REVENIUM_SQUAD_NAME` set, `--squad-name` resolves to the agent name (falling
-back through the root session's marker-derived agent name to
-`REVENIUM_AGENT_NAME`). A fleet install gives each profile a distinct
-`Hermes-<profile>` agent name (see Per-agent attribution above), so every
-profile becomes its own single-agent squad. The SQUAD dimension then
-duplicates the AGENT dimension instead of grouping the fleet.
+Without `REVENIUM_SQUAD_NAME`, `--squad-name` defaults to the agent name,
+using the root marker's agent name before `REVENIUM_AGENT_NAME`. Each profile
+has a distinct `Hermes-<profile>` name, so SQUAD duplicates AGENT by default.
 
-**Resolution order:** the operator override (`REVENIUM_SQUAD_NAME`) first,
-then the root session's marker-derived agent name, then
-`REVENIUM_AGENT_NAME`. Leaving it unset reproduces today's behavior exactly;
-no wire change.
+To group profiles, set `REVENIUM_SQUAD_NAME`. It takes precedence over the
+root marker's agent name and `REVENIUM_AGENT_NAME`. Leave it unset to send
+the same data as before.
 
 **Setting it for one install:** append it to that install's `env` file at
 `~/.hermes/state/revenium/env`, which `cron.sh` sources with `allexport` on
@@ -133,10 +123,9 @@ every tick through the same channel `docs/migration-guardrails.md` documents for
 echo 'REVENIUM_SQUAD_NAME=gtm-fleet' >> ~/.hermes/state/revenium/env
 ```
 
-**The fleet recipe.** Export ONE shared squad name above the per-profile
-loop, while each profile keeps its OWN agent name and its own `HERMES_HOME` /
-`REVENIUM_STATE_DIR`. The illustration below is the pattern to follow, not a
-script this repo ships:
+For a fleet, export one squad name before the loop. Keep each profile's agent
+name, `HERMES_HOME` and `REVENIUM_STATE_DIR` separate. This example is not a
+bundled script:
 
 ```bash
 # Shared across every profile — hoisted OUTSIDE the loop:
@@ -153,14 +142,11 @@ for profile in gtm-alice gtm-bob gtm-carol; do
 done
 ```
 
-Resulting shape: three agents (`Hermes-gtm-alice`, `Hermes-gtm-bob`,
-`Hermes-gtm-carol`), one squad (`gtm-fleet`).
+The three agents (`Hermes-gtm-alice`, `Hermes-gtm-bob`,
+`Hermes-gtm-carol`) share one squad (`gtm-fleet`).
 
-**Two caveats:**
-
-- `install-cron.sh` does **not** bake `REVENIUM_SQUAD_NAME` into the crontab
-  line. The `env` file (or a wrapper's exported environment, as above) is
-  the channel.
+- `install-cron.sh` does not set `REVENIUM_SQUAD_NAME` in the crontab.
+  Use the `env` file or export the variable in a wrapper.
 - Running `hermes-report.sh` by hand does **not** source the `env` file;
   only `cron.sh` does. A manual run needs the variable exported in the
   calling shell.
@@ -222,19 +208,18 @@ long-running spend sooner than have it linked to its job, or set it to `0` for
 the previous behaviour. Metering-only installs are unaffected: with no healthy
 classifier registered there is nothing to wait for.
 
-The same cap bounds a second wait, for **subagents**. A subagent ends, and is
-classified, long before the session that delegated to it ends and has its job
-recorded, and a completion that has shipped can never be linked to a job
-afterwards. So while the delegating (root) session is still running, has not
-reached a session boundary and has no job record yet, its subagents' spend is
-held too, counted from the root's start, and ships linked to the root's job once
-that job exists. Without this, most delegated work shipped unlinked: on one
-fleet, 82% of the subagent tokens since the classifier stabilised. The price is
-the same one: a subagent's spend reaches Revenium when the root's job marker
-lands (a median of 10 minutes after the subagent finishes, 27 minutes at most
-since the classifier stabilised on that fleet) instead of when the subagent ends. The log line is
-`holding <n> subagent session(s) of <root>`, one per held root per tick. The
-cap, `0` and metering-only installs behave exactly as above.
+For **subagents**, count the same cap from the root session's start. A subagent
+can finish before the root has a job. The reporter cannot link a completion
+after sending it, so it holds subagent spend while the root is running, has
+not reached a session boundary and has no job record. Once the root's job
+marker appears, the reporter sends the spend linked to that job.
+
+On one fleet, 82% of subagent tokens went unlinked without this hold. Waiting
+for the marker delayed reporting by a median of 10 minutes after the subagent
+finished (27 minutes at most). Both figures cover the period since the classifier
+stabilized on that fleet. Look for `holding <n> subagent session(s) of <root>`
+once per held root per tick. The same cap, `0` setting and metering-only
+exception apply.
 
 ### Headless gateways: `hooks_auto_accept`
 
@@ -268,11 +253,11 @@ Both deployment modes from `user-guide/multi-profile-gateways.md` are supported:
 
 The classifier records every classification as a `GUARDRAIL` marker immediately followed by a `CHAT` marker (same `task_type`, trace and job). The reporter treats that pair as **one** classification and ships **one** `revenium meter completion` for it, `--operation-type CHAT`, carrying the whole token delta. It used to equal-split the delta across both and ship two half-cost rows that each carried the same request duration, which the Revenium trace timeline showed as two near-identical rows. The `GUARDRAIL` marker is not a separate piece of work; it is bookkeeping for the `CHAT` marker beside it, which is also how the event path (`api-event-report.sh`) has always treated it. Nothing in the skill reads or filters on a `GUARDRAIL` row in Revenium: budget-rule filters scope on agent, model, provider, organization, credential, product, subscriber and task type, never operation type.
 
-The collapse is conservative. It happens only when a `GUARDRAIL` marker is directly followed by a `CHAT` marker with the same session, `task_type`, trace, inherited job and agent, and both are still unreported. A `GUARDRAIL` marker with no such twin passes through verbatim as a `GUARDRAIL` row; one whose `CHAT` twin was already reported under the old pair scheme ships alone as `CHAT`. The consumed `GUARDRAIL` muid is written to the ledger with the call that absorbed it (one line per muid, absorbed first, shipped last), so it is never reported again.
+The reporter combines markers only when a `GUARDRAIL` marker is directly followed by a `CHAT` marker with the same session, `task_type`, trace, inherited job and agent, and both are still unreported. A `GUARDRAIL` marker with no such twin passes through verbatim as a `GUARDRAIL` row; one whose `CHAT` twin was already reported under the old pair scheme ships alone as `CHAT`. The consumed `GUARDRAIL` muid is written to the ledger with the call that absorbed it (one line per muid, absorbed first, shipped last), so it is never reported again.
 
-Where one window holds several classifications, the S2 equal-split still divides the delta evenly across them. That split is intentionally simple: it does not weigh a long work turn against a short classification turn, so a short classification can be credited with a share it did not spend. Treat the per-classification split as an upper bound for the shorter classifications, not an estimate. Later strategies (S3 weighted, S4 guardrail-estimator) are deferred to v2.
+When a window contains several classifications, S2 divides the delta evenly. It gives a short classification the same share as a long work turn. Treat the shorter turn's share as an upper bound, not an estimate. S3 weighted and S4 guardrail-estimator are deferred to v2.
 
-The cron emits two S2 telemetry log lines per session per tick to make this visible to operators. They are written through the standard log helpers in `~/.hermes/state/revenium/revenium-metering.log`:
+Check the per-session S2 entries that cron writes each tick through the standard log helpers in `~/.hermes/state/revenium/revenium-metering.log`:
 
 - `INFO: S2: window=<n>, mean_per_marker=<delta_total // n>`: every tick a session has at least one shippable marker. Reports how many classifications shared the session-delta this minute (a collapsed `GUARDRAIL`+`CHAT` pair counts once) and the floor-divided per-classification share of the total token delta.
 - `WARN: S2: classification-dominated window, attribution may be lossy`: fires when `n == 2` AND at least one shippable marker has `operation_type == GUARDRAIL`. A `GUARDRAIL` marker only survives to this point when it has no `CHAT` twin to fold into, so this marks a window where a bare classification marker shares the delta with a work marker, the case where the equal-split overstates the classification share the most.
@@ -283,7 +268,7 @@ When markers carry different `agent` or `trace_id` values across a session, each
 
 ### Trace names and the dependency graph
 
-Two further flags make a trace readable in the Revenium UI. Each is sent only when the installed `revenium` CLI advertises it, so an older CLI meters exactly as before.
+The reporter sends each flag only if the installed `revenium` CLI supports it. Older versions meter as before.
 
 - `--trace-name` names the trace, from the trace's **root** session, in this order: its Hermes session title (read from `state.db`); otherwise, from its marker file, the `job_name` of its latest job marker (a synthetic guardrail-halt job never counts); otherwise the `task_type` of its first marker. The title comes first because Revenium names a trace from the first row that carries a name, and the title exists before any row can ship, while the classifier's markers can land minutes later. Every completion in one trace therefore carries the same name, including the session's auxiliary rows and its subagents' rows. Only a root with no title and no marker to name it by (no plugin, nothing classified yet) sends no name and shows as "Unnamed trace", as before.
 - `--parent-transaction-id` draws the edge in the dependency graph. An auxiliary row points at the main completion its own session most recently shipped, and a subagent's completion points at its root session's most recent completion. The id is rebuilt from the ledger, so it names a transaction Revenium has already accepted. A subagent's completion does not wait for its root: if the root has shipped nothing yet, the child ships unlinked (a missing edge is cosmetic, a held completion would delay budget visibility). A root session's own completions carry no parent.
@@ -308,7 +293,7 @@ test -f ~/.hermes/plugins/revenium-classifier/__init__.py
 test -f ~/.hermes/plugins/revenium-classifier/classifier.py
 ```
 
-**Do NOT** use `hermes hooks list` or `hermes hooks test` to verify. That CLI is for shell hooks declared under the `hooks:` block of the Hermes configuration (a different subsystem). The `on_session_end` plugin and `hermes hooks` shell hooks share the word "hook" but are wired separately.
+**Do NOT** use `hermes hooks list` or `hermes hooks test` to verify. Those commands check shell hooks under `hooks:` in the Hermes configuration. Despite the shared term "hook", the `on_session_end` plugin runs separately from `hermes hooks`.
 
 _Migration note (from earlier 06-01 implementation):_ if you previously installed the `agent:end` gateway hook into `~/.hermes/hooks/revenium-classifier/`, you may delete that directory manually after running the new setup. The gateway will load it but it produces no markers (the `on_session_end` plugin supersedes it); it is harmless but stale.
 
@@ -316,7 +301,7 @@ _Migration note (from earlier 06-01 implementation):_ if you previously installe
 
 The skill accumulates one JSONL marker file per Hermes session under `~/.hermes/state/revenium/markers/`. On long-running hosts these files grow without bound. `prune-markers.sh` removes stale marker files using the ledger as the authoritative staleness source (D-26): the script reads the latest `HERMES:<sid>:…:<unix_ts>:…` ledger row per session and removes the marker file if that timestamp is older than the retention threshold. For orphan markers with no ledger entry, file modification time is used instead. The same pass also removes a session's `markers/.ready/<sid>` sentinel once its marker half is gone and the sentinel itself is past the retention window.
 
-Default retention is 30 days, configurable via `REVENIUM_MARKER_RETENTION_DAYS` (declared in `common.sh`, D-27). The script is **not** wired into the per-minute cron; it is an operator-invoked maintenance action (D-28). Every deletion (and dry-run candidate) is logged via `info` to `${LOG_FILE}` so the operator can audit (D-29).
+Set `REVENIUM_MARKER_RETENTION_DAYS` to override the 30-day default in `common.sh` (D-27). Run the script manually. The per-minute cron does not run it (D-28). The script logs every deletion and dry-run candidate via `info` to `${LOG_FILE}` (D-29).
 
 An orphan `.ready` sentinel (one with no corresponding marker file) is indistinguishable on disk from a classifier drop. It is the only evidence that the classifier ran for that session. If marker pruning leaves old sentinels behind, already-metered history can look like widespread classification failure. Prune a sentinel only after its marker is gone and the sentinel itself is past the retention window. A `.ready`-without-marker sentinel inside that window remains visible for investigation.
 

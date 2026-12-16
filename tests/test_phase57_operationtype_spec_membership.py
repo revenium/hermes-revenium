@@ -847,12 +847,15 @@ class SoleOtherEmitterTests(unittest.TestCase):
         # leading `ft:` aside (+2 above the aux site): 2396->2398,
         # 5987->5989, 6351->6353; api-event-report.sh's two copies:
         # 2274->2278. Pure shift.
+        # Consent gate (2026-12-14): one exit_without_consent line near the
+        # top of each reporter (+1): 2398->2399, 5989->5990, 6353->6354;
+        # api-event-report.sh 2278->2279. Pure shift.
         found_locations = {(f, l) for f, l, _v in found}
         expected_locations = {
-            ('hermes-report.sh', 2398),
-            ('hermes-report.sh', 5989),
-            ('hermes-report.sh', 6353),
-            ('api-event-report.sh', 2278),
+            ('hermes-report.sh', 2399),
+            ('hermes-report.sh', 5990),
+            ('hermes-report.sh', 6354),
+            ('api-event-report.sh', 2279),
         }
         self.assertEqual(
             found_locations, expected_locations,

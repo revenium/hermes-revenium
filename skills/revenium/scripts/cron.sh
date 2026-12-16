@@ -42,6 +42,10 @@ fi
 # tick). No `|| true` needed -- the helper returns 0 unconditionally.
 rotate_log_if_needed "${LOG_FILE}"
 
+if [[ "${REVENIUM_CRON_RUNNER:-crontab}" != "plugin" ]]; then
+  date +%s > "${CRON_HEARTBEAT_FILE}" 2>/dev/null || true
+fi
+
 # Optional sub-minute looping. Default REVENIUM_CRON_LOOP_COUNT=1 preserves
 # the historical "fire once per cron tick" behavior; demos / dashboards that
 # want metrics in Revenium faster than 60s set both knobs (install-cron.sh
@@ -82,7 +86,7 @@ PY
   # on guardrails-native installs (ruleIds, no alertId) and read like a metering
   # failure. Guarding here makes the no-op case a true no-op. The `|| true` keeps a
   # real migration failure from ever blocking metering.
-  if [[ -n "${ALERT_ID_FOR_MIGRATION}" ]]; then
+  if [[ -n "${ALERT_ID_FOR_MIGRATION}" ]] && consent_granted enforceBudgets; then
     bash "${SKILL_DIR}/scripts/setup-guardrails.sh" --from-alert "${ALERT_ID_FOR_MIGRATION}" --auto 2>/dev/null || true
   fi
   # Phase 28 (D-04): refresh plugin-status.json in the same tick the reporter

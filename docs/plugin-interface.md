@@ -2,19 +2,13 @@
 
 [← Documentation index](README.md)
 
-This reference records Hermes plugin behavior measured on a v0.20.1
-(2026.8.13) install. It is dated
-2026-08-13, with one correction applied 2026-08-15.
+Hermes v0.20.1 (2026.8.13) rendered a prompt section once per session but emitted
+`post_api_request` for each main-loop API call. That distinction determines where
+we check halt state and which payload `api_event_spool.py` parses.
 
-This contributor reference is not required to run the skill. Shipped code
-depends on it: `api_event_spool.py` parses the E2 payload below and E1 rules out
-a change that would break halt enforcement.
-
-Read the version caveat at the bottom before relying on any of it: v0.20.0 does
-not expose these surfaces.
-
-The measurements ran against a local OpenAI-compatible mock, so no model spend
-was involved and no production data appears here.
+The 2026-08-13 probe used a local OpenAI-compatible mock without production data or
+model spend. The gateway correction dates to 2026-08-15. Check your Hermes version
+before using these findings. The v0.20.0 installation we checked lacked these APIs.
 
 ## Verdict summary
 
@@ -22,8 +16,8 @@ was involved and no production data appears here.
 |---|---|---|
 | E1 | Registered prompt sections cannot carry live halt state: they freeze at session start | Enforcement constraint. Do not move live state into a prompt section. |
 | E2 | `post_api_request` is a complete real-time metering event, with a natural idempotency key | Shipped. The basis for event-driven metering in v1.5. |
-| E3 | `ctx.state` and an out-of-process cron can safely share state under `fcntl` | Viable, with a named coupling risk |
-| E4 | `exit 2` and `fail_closed` both work in the hook dispatcher | `fail_closed` is a policy decision, not a free win |
+| E3 | `ctx.state` and an out-of-process cron can safely share state under `fcntl` | Depends on a private namespace algorithm |
+| E4 | `exit 2` and `fail_closed` both work in the hook dispatcher | `fail_closed` changes when hook errors block work |
 
 ---
 
@@ -33,7 +27,7 @@ was involved and no production data appears here.
 accepts a callable receiving a session-info mapping (`cwd`, `model`, `platform`,
 `profile_name`, `provider`, `session_id`).
 
-**Experiment.** One session, one process. The section callable read
+In a single session and process, the section callable read
 `guardrail-status.json` at render time. A `post_llm_call` hook flipped `halted` to
 `true` mid-session. The mock returned a tool call on the first main-loop turn,
 forcing a second main-loop LLM call within the same session.
@@ -45,33 +39,26 @@ forcing a second main-loop LLM call within the same session.
 | Main-loop call 1 system prompt | `halted=False` |
 | Main-loop call 2 system prompt (same session) | `halted=False` ← stale |
 
-The section is frozen at session start, so a halt arriving mid-session never
-reaches it.
+Hermes reused the section byte-for-byte after compression and on resume in a
+fresh process. That works for a standing instruction. It also means the second
+call saw `halted=False` after the file had changed.
 
-Although registered prompt sections survive compression rebuilds and
-fresh-process resumes byte-identically, moving the `SKILL.md` halt-check backstop
-and its manual context-dilution runbook from
-`skills/revenium/references/halt-survivability.md` into one would break
-enforcement when a halt fires during a long autonomous run.
+Keep `pre_llm_call` for live halt checks. Moving the `SKILL.md` backstop into a
+prompt section could keep the instruction in context but would miss a halt during
+a long run. See `skills/revenium/references/halt-survivability.md` for the manual
+context-dilution test.
 
-**Required division of labor:**
-
-- **Prompt section** → the *standing* instruction. Durable and compression-proof;
-  legitimately retires the dilution-survivability concern for the instruction half.
-- **`pre_llm_call` hook** → *live* halt state. Remains required. Do not remove.
-
-Also observed: auxiliary calls (title generation) do not receive plugin prompt
-sections. Only the main loop does.
+Only the main loop received the section. The title generation call did not.
 
 ## E2 — `post_api_request` is a complete real-time metering event
 
-**Hook lifecycle, verified live per surface:**
+The CLI and cron probes exercised the same hooks:
 
 | Surface | Result |
 |---|---|
 | CLI query (`-z`) | `on_session_start`, `pre`/`post_llm_call`, `pre`/`post_tool_call`, `pre`/`post_api_request`, `on_session_end` all fire |
 | Cron (`hermes cron run`) | identical full lifecycle, including `on_session_end`; session id shaped `cron_<job>_<ts>` |
-| Gateway | not driven live *by this probe*: no messaging credentials on the probe machine. Answered separately since; see the caveat below. |
+| Gateway | verified separately in the v1.5 shadow run |
 
 `pre`/`post_llm_call` fire once per turn; `pre`/`post_api_request` fire once
 per API call (2 calls in the tool-call session). Metering depends on that distinction.
@@ -96,23 +83,18 @@ replaced with their shapes):
 }
 ```
 
-For each API call, this supplies in real time everything `hermes-report.sh`
-currently reconstructs by polling `state.db` and computing scaled deltas:
+Each event already contains the call's usage, including cache and reasoning tokens.
+The reporter can deduplicate on `api_request_id` (`<session>:<task>:<turn>:api:<n>`)
+without scaling session deltas or constructing a `HERMES:<sid>:<total_tokens>` key.
 
-- **`api_request_id` is a natural idempotency key** (`<session>:<task>:<turn>:api:<n>`).
-  Each event is already a delta, so it needs no ledger delta-scaling math or
-  `HERMES:<sid>:<total_tokens>` key.
-- **`provider` + `base_url` arrive as data**, so the provider-inference Python
-  heredocs in `hermes-report.sh` become unnecessary.
-- **`response_model` is the model that served** and is fallback-aware,
-  fixing the multi-model misattribution baked into reading a single
-  `sessions.model` column per session.
-- **`platform`** identifies the surface (`cli` / `cron` / gateway) for free.
-- Cache and reasoning tokens break out natively.
-- `telemetry_schema_version` gives a versioned contract to pin against.
+`response_model` identifies the model that served the call after any fallback.
+Reading only `sessions.model` in `hermes-report.sh` can miss that change. The hook
+also supplies `provider` and `base_url`. The event reporter still has to infer the
+model provider when `provider` names a router. `platform` identifies the caller
+(`cli`, `cron` or the channel name for `gateway` traffic) and
+`telemetry_schema_version` identifies the payload version.
 
-The bundled
-`plugins/observability/langfuse` is a first-party analog of this repo. It registers:
+Hermes bundles `plugins/observability/langfuse`, which registers these hooks:
 
 ```
 pre_api_request → post_api_request (usage) → api_request_error
@@ -122,28 +104,19 @@ on_session_end     → SAME handler          # both events, one handler
 subagent_start / subagent_stop
 ```
 
-This establishes two requirements:
+Keep both `on_session_end` and `on_session_finalize`. Langfuse routes both to one
+handler. This skill's Phase 29 hooks use separate handlers that call the same
+classifier. Don't "simplify" the pair by dropping either hook.
 
-1. **Registering both `on_session_end` and `on_session_finalize` against one
-   handler is exactly what first-party does.** That is this skill's Phase 29
-   pattern: keep it, do not "simplify" it away.
-2. **Port langfuse's sanitized-response fix rather than rediscovering it.** It
-   documents the failure: on gateway turns `response` is a *sanitized
-   dict* with no `.usage` attribute, so gating on `getattr(response, "usage")`
-   silently drops usage and cost for every gateway turn. Fall back to the
-   `usage` summary dict.
+On gateway turns, `response` can be a sanitized dict without a `.usage` attribute.
+Langfuse documents why checking only `getattr(response, "usage")` silently loses
+usage and cost. Read the `usage` summary dict instead.
 
-The gateway caveat was resolved after this document was written. This probe never
-drove the gateway surface, so as of 2026-08-13 it was unproven whether
-`post_api_request` fires on gateway turns at all. It does. The v1.5 shadow
-stage answered it live: a continuously-open gateway-served conversation produced
-spooled events with exact per-call agreement against `state.db`, corroborated by
-the owning profile's gateway-service configuration. See
-[Event metering](event-metering.md) → *The gateway question is answered*.
-
-One detail from that verification matters when writing code against this hook:
-**the `platform` value on a gateway turn is the channel name, not the literal
-string `gateway`.** Do not match on `"gateway"`.
+The original probe lacked messaging credentials. The v1.5 shadow run later
+confirmed that `post_api_request` fired in a continuously open gateway conversation.
+The profile's gateway configuration confirmed the source and per-call usage matched
+`state.db` during the observation window. `platform` held the channel name, so a
+match on `"gateway"` would have missed it. See [Event metering](event-metering.md).
 
 ## E3 — `ctx.state` and an out-of-process cron can safely share state
 
@@ -155,9 +128,8 @@ Cross-process locking is explicit and documented in `hermes_cli/plugins.py`
 (`_locked_plugin_state`): an `fcntl` lock on a sibling `.state.json.lock` file
 (msvcrt on Windows), plus a thread lock, with atomic `os.replace`.
 
-**Experiment.** Derived the namespace independently in a standalone script, took
-the same `fcntl` lock, performed a read-modify-write, then ran an in-process
-session calling `ctx.state.set()`.
+A standalone script derived the namespace and performed a read-modify-write under
+the same `fcntl` lock. A session then called `ctx.state.set()` in process.
 
 | Step | Result |
 |---|---|
@@ -165,19 +137,14 @@ session calling `ctx.state.set()`.
 | Out-of-process read-modify-write under `fcntl` | succeeded; in-process marker preserved |
 | In-process `set()` afterwards | out-of-process writes survived: no clobber |
 
-A two-part architecture is viable on `ctx.state` if the cron half
-(a) derives the namespace, (b) takes the `fcntl` lock on `.state.json.lock` and
-(c) writes atomically.
-
-`_portable_skill_namespace` is a
-private, underscore-prefixed function. Depending on its exact digest scheme couples
-the out-of-process half to a Hermes internal with no stability contract and the
-upstream compat suite covers *plugin APIs*, not this. Either pin and test it or
-keep the current file contract under `~/.hermes/state/revenium/`.
+Cron could share `ctx.state` if it derived the same namespace, locked
+`.state.json.lock` with `fcntl` and wrote atomically. But `_portable_skill_namespace`
+is private. Hermes' plugin compatibility tests don't cover its digest algorithm.
+Pin and test that dependency or keep using `~/.hermes/state/revenium/`.
 
 ## E4 — `exit 2` and `fail_closed` both work
 
-A single `hermes hooks test pre_tool_call` run with three hooks:
+One `hermes hooks test pre_tool_call` run exercised three hooks:
 
 | Hook | Exit | Config | Dispatcher verdict |
 |---|---|---|---|
@@ -185,86 +152,61 @@ A single `hermes hooks test pre_tool_call` run with three hooks:
 | crash | 7 + garbage stdout | `fail_closed: true` | BLOCK: "failed closed: unparseable stdout" |
 | crash-open | 9 + garbage stdout | default | fails open: contributed nothing to the dispatcher |
 
-Two consequences for `pre_tool_call.sh`:
+`pre_tool_call.sh` could replace its block JSON with `exit 2` and a message on
+stderr. First verify that stderr reproduces the halt response byte-for-byte. See
+"Modifying the halt response string" in `CLAUDE.md`.
 
-- The hand-built block JSON could collapse to `exit 2` plus a stderr message: less code, same wire shape. But the halt response string is contractual
-  (see the "Modifying the halt response string" anti-pattern in `CLAUDE.md`), so
-  verify the stderr path reproduces it byte-for-byte before adopting.
-- **`fail_closed: true` changes the availability policy.** It contradicts the
-  deliberate current posture: the skill fails open when `guardrail-status.json` is
-  missing, so a never-installed cron does not block all work. Fail-closed trades
-  availability for enforcement integrity. For a *budget* tool that argues one way;
-  for a *never-installed* tool it argues the other. Owner's call.
+Changing to `fail_closed: true` requires a policy decision. The skill deliberately
+fails open when `guardrail-status.json` is missing. Blocking work on hook errors
+would strengthen enforcement at the cost of availability, including on hosts
+where nobody installed cron.
 
 ## Dead ends — do not chase
 
-- **`ctx.cron` does not exist.** It appeared on an upstream tracker, but the
-  shipping PR states "Excludes cron" and it is confirmed absent from
-  `PluginContext`. The crontab installer cannot be retired this way.
-  `ctx.spawn_task` is supervised-but-in-process: it runs only while Hermes runs,
-  whereas the current cron runs regardless. Not an equivalent.
-- **Capabilities/consent will not clear the security scanner.** The consent gates
-  are all LLM/tool-override (`tools.override`, `llm.provider_override`,
+- `PluginContext` has no `ctx.cron`. The upstream tracker mentioned it but the
+  shipping PR says "Excludes cron". `ctx.spawn_task` runs under supervision only
+  while Hermes runs. The crontab installer schedules work even when Hermes is down.
+- Consent covers LLM and tool overrides (`tools.override`, `llm.provider_override`,
   `llm.model_override`, `llm.agent_id_override`, `llm.profile_override`,
-  `llm.task_override`). None covers filesystem, subprocess or `os.environ`, which is what the DANGEROUS verdict flags. Not a path to scanner clearance.
-  (The consent flow itself *does* work: enabling the probe non-interactively left
-  the capability ungranted, failing closed as documented.)
+  `llm.task_override`). None covers the filesystem, subprocess or `os.environ`
+  access behind the DANGEROUS verdict. Enabling the probe non-interactively left
+  the capability ungranted as documented.
 
 ## Corrections
 
-**The gateway `session_reset` root cause recorded on 2026-08-13 was wrong.**
+The 2026-08-13 note incorrectly attributed the missing gateway `on_session_end`
+event to a fresh v0.20.1 `session_reset` default of `none`. The root configuration
+set it to `both`. The missing event was real. Registering `on_session_finalize`
+alongside a guarded `post_llm_call` addressed it in a live run on 2026-07-29.
 
-The original note asserted that a fresh v0.20.1 defaults its `session_reset` policy
-to a mode of `none`, making gateway sessions continuous so `on_session_end`
-structurally never fires. That explanation does not hold: the root
-configuration actually sets that policy to a mode of `both`. The *observation*
-(that `on_session_end` did not fire for gateway sessions) was real and was
-addressed by registering `on_session_finalize` alongside a guarded `post_llm_call`,
-shipped and live-proven on 2026-07-29. Only the stated cause was incorrect.
+Don't force a reset to trigger classification. Users would lose conversation
+context. `tests/test_phase29_no_session_reset_change.py` rejects even a read of
+`session_reset` in shipped code.
 
-The incorrect cause could lead a reader to change a config knob that is not the problem and
-changing that particular knob has a real cost, since forcing a reset policy makes
-conversations lose context. Rejecting that change is a standing decision in this
-repository, pinned by a repository-scoped test
-(`tests/test_phase29_no_session_reset_change.py`) that fails if `session_reset`
-appears in shipped CODE.
-
-**Note on spelling: revised 2026-08-19 (PR #62).** This section previously wrote
-the setting's name in prose ("session-reset policy") rather than as its literal
-underscored config key, because the guard then scanned every shipped file for the
-bare token and a documentation file was not considered a reason to add an
-exclusion. That was the wrong trade: it also forced two production docstrings in
-`revenium-classifier/__init__.py` to name a key that does not exist, which made
-the design rationale unfindable by grep for the thing it is about.
-
-The guard is now positional rather than textual: it scans CODE only, skipping
-comments, Python docstrings and prose-only files (`.md`, `.txt`). Documentation
-is free to name `session_reset` directly and this paragraph now does. Code may
-not touch the key at all; reads are in scope on purpose, because this skill
-references it nowhere today and any code reference would be a deliberate change
-worth a conversation.
+Before 2026-08-19 (PR #62), the test also rejected the literal key in prose.
+This guide called it "session-reset policy" and two docstrings in
+`revenium-classifier/__init__.py` named a nonexistent key. Searching for the
+actual setting missed the explanation. The test now skips comments, Python
+docstrings and prose files (`.md`, `.txt`).
 
 ## Auxiliary calls are not covered
 
-`post_api_request` does not fire for auxiliary calls. A single run was
-directly observed serving two chat-completions calls (one main-loop, one title
-generation) and emitting only one `post_api_request` event.
+The probe served two chat-completions calls, one for the main loop and one for
+title generation. Only the main loop emitted `post_api_request`.
 
-Event-driven metering does not capture auxiliary usage. `session_model_usage` remains the only source for
-auxiliary spend and nothing in this skill reads it, so auxiliary usage is
-currently unmetered by both paths.
+The event spool still excludes auxiliary calls. At the time of the probe neither
+reporter metered them. `hermes-report.sh` now reads `session_model_usage` in a
+separate pass, even when the event reporter handles main-loop completions.
 
 ## Verified against
 
 Date: 2026-08-13; corrections applied 2026-08-15. Method: a throwaway probe plugin
 on a dedicated test VM running Hermes v0.20.1, driven against a local
 OpenAI-compatible mock so that no model spend and no production data were involved.
-The runtime surface confirmed 37 hooks in `VALID_HOOKS` and a `PluginContext`
-exposing `register_system_prompt_section`, `state`, `get_config`/`set_config`,
+`VALID_HOOKS` listed 37 hooks. `PluginContext` exposed `register_system_prompt_section`, `state`, `get_config`/`set_config`,
 `spawn_task`, `subagent_lifecycle`, `platform_actions`, `emit`/`subscribe` and
 `on_unload`.
 
 Host addresses, probe file paths, service unit names and individual session
 identifiers are omitted; identifier *shapes* are retained where a
-future implementation depends on them. A local development box on v0.20.0 does
-**not** expose these surfaces: version-check before relying on any finding here.
+future implementation depends on them. The local v0.20.0 development host lacked these APIs.

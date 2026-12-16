@@ -69,6 +69,7 @@ if ! command -v python3 >/dev/null 2>&1; then
   warn "python3 not found — skipping api-event metering."
   exit 0
 fi
+exit_without_consent reportToRevenium "api-event metering"
 if ! revenium config show >/dev/null 2>&1; then
   warn "revenium not configured — run /revenium to set up."
   exit 0

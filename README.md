@@ -2,99 +2,72 @@
 
 <img src="assets/hermes-revenium-nous-research.png" alt="Hermes × Revenium: Revenium Labs" width="620">
 
-# Hermes Revenium
+# Revenium for Hermes Agent
 
-Budget enforcement, semantic task-type metering, agentic job tracking and tool-event
-metering for [Hermes Agent](https://hermes-agent.nousresearch.com) on the
-[Revenium](https://www.revenium.ai) platform. It ships as a Hermes skill bundle and runs
-through a plugin, three shell hooks and a cron job.
+</div>
 
-![Revenium Labs](https://img.shields.io/badge/Revenium-Labs-6f42c1?style=for-the-badge)
-![Status: Beta](https://img.shields.io/badge/status-beta%20(best--effort)-f0a020?style=for-the-badge)
+If you ask [Hermes](https://hermes-agent.nousresearch.com) to fix a failing test, the cost of the fix includes the attempts that didn't work. [Revenium](https://www.revenium.ai) groups the model calls it can attribute to the job, including retries and work Hermes delegates to subagents. You can compare that cost across jobs and set a budget for unattended work.
+
+This is a [Revenium Labs](https://github.com/revenium/.github/blob/main/LABS.md) beta. [Support is best effort](#support).
 
 [![Tests](https://github.com/revenium/hermes-revenium/actions/workflows/tests.yml/badge.svg)](https://github.com/revenium/hermes-revenium/actions/workflows/tests.yml)
 [![Secret Scan](https://github.com/revenium/hermes-revenium/actions/workflows/secret-scan.yml/badge.svg)](https://github.com/revenium/hermes-revenium/actions/workflows/secret-scan.yml)
 
-[Quick start](#quick-start) ·
-[Install](docs/installation.md) ·
-[How it works](docs/how-it-works.md) ·
-[Fleet](docs/fleet.md) ·
-[Operations](docs/operations.md) ·
-[Docs](docs/README.md) ·
-[Discord](https://discord.gg/J2DbmjZ2nA)
-
-</div>
-
-> ### 🧪 This is a Revenium Labs project
-> **Revenium Labs** projects are field-developed, best-effort, beta-quality software shared
-> in the open. They are
-> **not** part of Revenium's officially supported products.
->
-> - It may need adaptation for your environment.
-> - It's provided as-is, without the versioned-release guarantees, SLAs or formal support
->   that back our core products.
-> - Issues, feedback and PRs are welcome. [Join us on Discord](https://discord.gg/J2DbmjZ2nA).
->
-> → **[What is Revenium Labs?](https://github.com/revenium/.github/blob/main/LABS.md)**
-
-Hermes reports token totals per session. Revenium labels each metered completion with
-the agent's task, tracks each task arc as a billable job and meters every tool call.
-Shell hooks halt the agent when a budget rule blocks it. A successful job can also include an
-estimated economic value, which Revenium combines with metered cost to display ROI.
-
-## What you get
-
-| | |
-|---|---|
-| **Semantic task types** | Every completion ships with `--task-type` and `--operation-type` from a controlled vocabulary. A plugin infers them from the session transcript instead of asking the agent to label itself. |
-| **Agentic job tracking** | Discrete task arcs become Revenium jobs with immutable, once-only outcomes. Their transactions link back via `--agentic-job-id`. |
-| **Tool-event metering** | Every Hermes tool call is metered through `revenium meter tool-event`, including its name, duration, success and error. |
-| **Structural budget guardrails** | Hermes shell hooks read a local guardrail snapshot before every LLM call and every tool call, so enforcement does not depend on the agent choosing to comply. |
-| **Job value estimation** *(experimental, opt-in, off by default)* | On a `SUCCESS` arc only, one bounded LLM call on your own provider estimates the job's economic value from two independently capped inputs. It is an unverified model estimate, not an observed outcome. Absent or malformed config fails closed, so an existing install meters byte-identically to before. Start with the [practical overview](docs/value-overview.md); [Job value and ROI](docs/value-and-roi.md) is the full reference. |
-| **Auxiliary usage metering** *(on by default)* | Hermes' own compression, title-generation, approval, vision, web-extract and session-search LLM calls are metered as their own `--operation-type AUX` completions from a fixed `aux_*` vocabulary. This permanently increases reported spend against unchanged traffic; an off switch is available. **[Auxiliary usage migration](docs/migration-auxiliary-usage.md)** has the measured size and the caveats. |
-
-> When value estimation is enabled, `--outcome-value`
-> ships the **low** bound of the low/base/high band: the conservative figure, not the base.
-> All three bounds and their provenance are included in `--metadata`, so the full range
-> remains recoverable. The value on a Revenium dashboard is the floor of the range.
-> [Job value and ROI](docs/value-and-roi.md) documents the whole path.
-
-## Prerequisites
-
-- [Hermes Agent](https://hermes-agent.nousresearch.com/docs/) installed and running
-- [Revenium](https://app.revenium.ai/connections) API key, Team ID, Tenant ID and User ID
-- [`revenium` CLI](https://github.com/revenium/revenium-cli): `brew install revenium/tap/revenium`
-- `sqlite3` and `python3` on `PATH`
-
-```bash
-revenium config show
-sqlite3 --version
-python3 --version
-```
-
 ## Quick start
+
+You'll need [Hermes Agent](https://hermes-agent.nousresearch.com/docs/), Git, Bash, Python 3, `sqlite3` and the [Revenium CLI](https://github.com/revenium/revenium-cli) on macOS or Linux. On macOS, install the CLI with `brew install revenium/tap/revenium`. Have your [Revenium API key](https://app.revenium.ai/connections), Team ID, Tenant ID and User ID handy.
+
+These commands target the default profile. Run both in the same shell with `HERMES_HOME` unset or set to `"$HOME/.hermes"`. Otherwise the default installer can replace a named profile's plugin. For [multiple profiles](docs/fleet.md), pass `--profile <name>` for each or `--all-profiles` to the second command.
+
+The first command installs the skill. The second asks what it may collect and send, then downloads the runtime from GitHub, configures credentials and budget rules, installs the classifier and shell hooks, schedules a worker every minute and attempts to restart the gateway. Review [what leaves the host](#what-leaves-the-host) first. Without a terminal, pass your answers with `--grant` and `--deny` ([installation](docs/installation.md#set-up-guardrails-cron-and-hooks)).
 
 ```bash
 hermes skills install revenium/hermes-revenium/skills/revenium
 bash ~/.hermes/skills/revenium/references/bootstrap.sh
 ```
 
-The first command installs the skill through Hermes' native path; it scans `SAFE`, so no
-`--force` is needed. The second fetches `scripts/` and `plugins/`, which that path cannot
-carry, then completes setup: credentials, classifier plugin, shell hooks,
-guardrail budget rule, per-minute cron, gateway restart. It is idempotent, so re-running it
-is always safe.
+For a trial, append `--shadow-mode` to the second command when creating rules. Shadow mode reports usage without enforcing the new rules.
 
-Then start a Hermes session and **approve the hooks** at the prompt Hermes shows the first
-time each one fires. Until you do, they are registered but inert.
+### Verify the installation
 
-> **Running more than one Hermes profile?** Add `--profile <name>` (repeatable) or
-> `--all-profiles`. Every command here is scoped to **one** Hermes home, and the default
-> home does not include the others. A profile you never name gets no plugin, hooks or
-> cron and meters nothing. See [Multi-profile / fleet installs](docs/fleet.md).
+1. Start a Hermes session and approve the hooks when prompted. They won't run until you do.
+2. Have Hermes run a tool. For the default profile, run `bash ~/.hermes/skills/revenium/scripts/hooks-status.sh` in your terminal. Exit code `0` means the hooks are registered and the tool hook recorded activity in the last hour.
+3. After the next worker cycle, look for the matching transaction in Revenium. If you only see the event locally, [check the worker](docs/operations.md).
 
-See [docs/installation.md](docs/installation.md) for full instructions, the other three
-install paths and security-scanner output.
+### The Hermes plugin
+
+`skills/revenium/` is also a Hermes plugin named `revenium`, built for the Hermes plugin catalog. It isn't listed yet. It runs the same scripts without the bootstrap, crontab or shell hooks, but it reports only while Hermes is running. See the [plugin README](skills/revenium/README.md).
+
+## What happens at the budget limit?
+
+Run this from a checkout with Bash and Python 3. It exercises the actual `pre_tool_call` hook with two temporary snapshots and prints only the `action` field. It doesn't install anything or contact Revenium.
+
+```bash
+bash examples/guardrail.sh
+```
+
+```text
+halted=false  {}
+halted=true  {"action": "block"}
+```
+
+![The same tool request before and after a simulated budget halt](assets/guardrail.gif)
+
+In autonomous mode, the worker sets `halted` when an enforcing rule blocks. The tool hook checks the last snapshot. The model hook adds a halt instruction to the model's context. Neither interrupts a request in flight. Spend can exceed the limit between checks. If the snapshot is missing or unreadable, the tool hook allows the call.
+
+## Reading a job
+
+The classifier infers where a job starts and ends. The reporter links model calls with `--agentic-job-id` and tool events with `--workflow-id` when it can. [Some calls remain unattributed](docs/job-completion-attribution.md). Tool events include the name, duration, success status and any reported error.
+
+[Auxiliary calls](docs/migration-auxiliary-usage.md) such as context compression and title generation count by default. If you just upgraded, the same workload can show more spend.
+
+A passing test tells you the fix worked for that case. It doesn't tell you how much engineering time you saved. [Job value estimation](docs/value-overview.md) is experimental and off by default. For eligible successful jobs, the reporter sends the low estimate as `--outcome-value` and includes the [full range](docs/value-and-roi.md) in metadata.
+
+## What leaves the host
+
+This integration sends nothing until you allow it. Recording, classification, reporting, subscriber identity, budgets and value estimation each have their own consent, and a missing answer counts as no.
+
+With classification on, session excerpts go to your configured model provider to name tasks and jobs, and your provider bills those calls. With reporting on, the worker uses the Revenium CLI to send token counts, session titles, task labels, job names, failure reasons and tool events. Titles, job names, failure reasons and tool errors can contain text from your work. [Privacy and consent](docs/privacy.md) lists every field, where it's stored and how to turn each one off.
 
 ## Architecture
 
@@ -140,81 +113,22 @@ flowchart LR
 
 </details>
 
-The plugin and hooks do not call Revenium directly. They append local files; the cron
-worker is the only component that sends metering and job data to the Revenium platform.
-
 ## What's actually installed
 
-The package installs six pieces. Only one is the skill:
-
-| Piece | What Hermes calls it | Where it lives | What it does |
-|---|---|---|---|
-| `revenium-classifier` | **plugin** (Python, `register(ctx)`, four lifecycle hooks) | `~/.hermes/plugins/` (per **profile** on a fleet) | Classification and the per-API-call event spool |
-| `pre_llm_call`, `pre_tool_call`, `post_tool_call` | **shell hooks** registered in `config.yaml` | `~/.hermes/skills/revenium/scripts/` | Budget enforcement and tool-call capture |
-| `cron.sh` and its six stages | **cron job**, out of process | `~/.hermes/skills/revenium/scripts/` | Everything that talks to the Revenium API |
-| `SKILL.md` | **skill** (markdown loaded into the agent's context) | `~/.hermes/skills/revenium/` | A procedural halt-check backstop |
-| `job-assessments/` | **state** (one append-only JSONL file per job) | `~/.hermes/state/revenium/` | The authoritative record of a job's assessment and its correction history. Kept 90 days (`REVENIUM_ASSESSMENT_RETENTION_DAYS`), against 30 for markers |
-| `revenium-aux.ledger` | **state** (append-only, one line per auxiliary identity) | `~/.hermes/state/revenium/` | The idempotency record for the auxiliary pass; its own key domain, never pruned automatically (like the other three ledgers) |
-
-Hermes loads plugins from `~/.hermes/plugins/` and skills from
-`~/.hermes/skills/`. They use different roots and loaders, and `hermes skills install`
-carries only the skill. The bootstrap installs the other pieces. On a multi-profile host,
-a stale plugin copy is the most common silent failure because the skill tree is shared but
-the plugin is not.
-
-An assessment is never rewritten. If a value turns out to be wrong,
-`scripts/correct-assessment.sh` appends a correction locally as a new line in the job's
-sidecar and remotely through `revenium jobs outcome-update`, which adds a revision rather
-than replacing one. The original stays byte-identical and readable. It is operator-only and
-deliberately unreachable from cron, and `--dry-run` shows what it would do without writing
-anything, locally or remotely.
+The [classifier plugin](skills/revenium/plugins/revenium-classifier/README.md) alone can't report usage to Revenium or enforce budgets. The [full installation](docs/installation.md) adds the worker and hooks. The [`revenium` plugin](skills/revenium/README.md) runs both from inside Hermes instead. The skill tells Hermes how to check for a halt if the hooks aren't available.
 
 ## Documentation
 
-| Guide | What it covers |
-|---|---|
-| [Installation](docs/installation.md) | Four install paths, credentials, guardrail rules, cron, hooks, plugin and how to verify the result |
-| [How it works](docs/how-it-works.md) | The classification pipeline, all three metering paths, agentic jobs, tool events and guardrail enforcement |
-| [Configuration](docs/configuration.md) | `config.json` fields, credential storage and the two event-metering switches |
-| [Multi-profile / fleet](docs/fleet.md) | Per-profile installs and common fleet failures |
-| [Upgrading](docs/upgrading.md) | Four upgrade paths and what must be re-run after each |
-| [Operations](docs/operations.md) | Manual commands, diagnostics, uninstall and the test suite |
-| [Event metering](docs/event-metering.md) | The v1.5 event path in depth: mechanism, cutover and rollback |
-| [Plugin interface](docs/plugin-interface.md) | The Hermes plugin surfaces the classifier registers against and what each one can and cannot see |
-| [Evidence classes](docs/evidence-class-precedence.md) | Which boundary decides a record's `evidence_class`, the fixed precedence order and what a declaration may and may not claim · [Claim distinctions](docs/claim-distinctions-and-evidence-boundaries.md) |
-| [Migrations](docs/migration-guardrails.md) | [Guardrails](docs/migration-guardrails.md) · [AGENT dimension](docs/migration-agent-dimension.md) · [Auxiliary usage](docs/migration-auxiliary-usage.md) |
-
-Reference material that ships inside the skill bundle lives at
-[`skills/revenium/references/`](skills/revenium/references/):
-[setup](skills/revenium/references/setup.md),
-[troubleshooting](skills/revenium/references/troubleshooting.md),
-[task taxonomy](skills/revenium/references/task-taxonomy.md) and the
-[config schema](skills/revenium/references/config-schema.md).
-
-
-## Notes
-
-- The skill is packaged at `skills/revenium/` so the default `hermes skills tap add owner/repo`
-  discovery path resolves it without extra configuration.
-- Mutable runtime state lives under `~/.hermes/state/revenium/`; skill content lives under
-  `~/.hermes/skills/revenium/`. Don't mix the two.
-- This repo is Hermes-only by design, with no legacy runtime assumptions from the
-  skill it was forked from.
+See the [documentation index](docs/README.md) for [installed paths and retention](docs/README.md#installed-files), configuration and job reporting. For an existing install, start with [upgrading](docs/upgrading.md), [operations](docs/operations.md) or [troubleshooting](skills/revenium/references/troubleshooting.md).
 
 ## Contributing
 
-Issues and PRs are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how the repo is
-laid out, the invariants the test suite enforces and what to run before opening a PR.
-
-## Changelog
-
-Release history is in [CHANGELOG.md](CHANGELOG.md).
+[Contributing](CONTRIBUTING.md) covers the repository layout and tests. See the [changelog](CHANGELOG.md) for release history.
 
 ## License
 
-[MIT](LICENSE), the same license as [Hermes Agent](https://github.com/NousResearch/hermes-agent)
-itself and the one `skills/revenium/SKILL.md` declares in its frontmatter.
+[MIT](LICENSE)
 
 ## Support
 
-Questions, bugs or feature requests? Join us on [Discord](http://discord.gg/J2DbmjZ2nA).
+Revenium Labs projects come as is, without an SLA, formal product support or release guarantees. Ask questions on [Discord](https://discord.gg/J2DbmjZ2nA) or [file an issue](https://github.com/revenium/hermes-revenium/issues). Remove credentials and sensitive session data from examples.

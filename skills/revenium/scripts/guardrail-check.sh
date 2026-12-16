@@ -36,6 +36,7 @@ if ! command -v python3 >/dev/null 2>&1; then
   warn "python3 not found — skipping guardrail check."
   exit 0
 fi
+exit_without_consent enforceBudgets "budget enforcement"
 if [[ ! -f "${CONFIG_FILE}" ]]; then
   warn "No config.json found at ${CONFIG_FILE} — skipping guardrail check."
   exit 0
@@ -532,7 +533,7 @@ except Exception:
   echo "EVENT_SUMMARY=${EVENT_SUMMARY}"
 
   # (K) Operator halt notification via Hermes messaging toolset (D-01 halt string template).
-  MSG="Guardrail halt active — rule '${HALTED_RULE_NAME}' (${HALTED_METRIC_TYPE}, ${HALTED_WINDOW_TYPE}) at ${HALTED_CURRENT_VALUE} of ${HALTED_HARD_LIMIT} hard-limit. To resume: bash ~/.hermes/skills/revenium/scripts/clear-halt.sh | Event: [${EVENT_TS}] ${EVENT_SUMMARY}"
+  MSG="Guardrail halt active — rule '${HALTED_RULE_NAME}' (${HALTED_METRIC_TYPE}, ${HALTED_WINDOW_TYPE}) at ${HALTED_CURRENT_VALUE} of ${HALTED_HARD_LIMIT} hard-limit. To resume: bash ${CLEAR_HALT_HINT} | Event: [${EVENT_TS}] ${EVENT_SUMMARY}"
   if [[ -n "${NOTIFY_CHANNEL}" && -n "${NOTIFY_TARGET}" ]]; then
     if command -v hermes >/dev/null 2>&1; then
       if hermes chat --toolsets messaging -q "Use the send_message tool to send this exact message to ${NOTIFY_CHANNEL}:${NOTIFY_TARGET}: ${MSG}" >/dev/null 2>&1; then

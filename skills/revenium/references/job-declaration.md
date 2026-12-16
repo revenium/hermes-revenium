@@ -1,9 +1,9 @@
 # Job Declaration — Inference Criteria
 
-As of Phase 13, the `revenium-classifier` plugin writes job markers (`kind:"job"`)
-automatically at session end. It infers job arcs from session data without
-agent involvement. This document defines its inference criteria. Refer here only when
-the SKILL.md `## FINAL ACTION — JOB DECLARATION` section applies.
+Since Phase 13, the `revenium-classifier` plugin infers job arcs from session
+data and writes job markers (`kind:"job"`) automatically at session end.
+Use these criteria only when the SKILL.md `## FINAL ACTION — JOB DECLARATION`
+section applies.
 
 ## Arc definition (goal-continuity rule)
 
@@ -13,15 +13,25 @@ the SKILL.md `## FINAL ACTION — JOB DECLARATION` section applies.
 
 **On a genuine pivot before the current arc was declared:** first write a `CANCELLED` job marker for the abandoned arc (prevents attribution leakage into the next job), then treat the new request as a fresh arc.
 
-**Granularity: one job per classification.** A session has one classification, and first-pass inference writes at most one job for it. The classifier may report several arcs for a multi-goal transcript. It keeps the first as the job (its id, type, status and failure reason) and names the others in the job's `job_name`, for example `Fix auth bug (also: Refactor DB layer)`. A second job could never own any spend: the reporter binds a task marker to the first job marker after it, and the session's one task pair is already in the file above every job. Such a job reached Revenium with no traces and no cost.
+**One job per classification.** A session has one classification. On the first pass,
+the classifier writes at most one job, using the first arc's id, type, status and
+failure reason. It lists other goals in `job_name`, for example
+`Fix auth bug (also: Refactor DB layer)`. The reporter links each task marker to
+the next job marker. Since the session's only task pair precedes all jobs,
+additional jobs reached Revenium with no traces or cost.
 
-The folded job's status is the first arc's, whatever the other arcs came back as. The folded-in arcs give the job a name and an owner for their cost; they do not vote on its status, so an unconfirmed or failed side task does not hold a finished job at `CANCELLED` (which is never evaluated, so the job would have no value). A `CANCELLED` or `FAILED` first arc is never promoted by a sibling's `SUCCESS`, and a sibling's `failure_reason` is not carried: the marker has one only for a `FAILED` job. When the re-judge checks a folded job it is told the status is the main goal's. Sessions classified before this rule can still hold several jobs on disk, and their `CANCELLED` jobs are re-judged as before.
+Only the first arc determines status. A failed or unverified side task cannot keep
+a completed job at `CANCELLED`, which would prevent evaluation. A `CANCELLED` or
+`FAILED` first arc stays that way even if another arc reports `SUCCESS`. Only a
+failed main goal supplies `failure_reason`, and only a `FAILED` marker includes it.
+The re-judge checks the main goal. Older sessions may still have several jobs on
+disk. The classifier rechecks their `CANCELLED` jobs as before.
 
 ## Trigger (binary — no judgment calls)
 
 Declare a job marker if ANY of these are true:
-- You have just completed the goal the arc was working toward and you have self-verified the result (see SUCCESS bar below).
-- The arc has definitively failed (the fix didn't fix, the build cannot pass, the goal is unachievable).
+- You completed the goal and verified the result (see SUCCESS below).
+- The arc has definitively failed (the fix failed, the build cannot pass, the goal is unachievable).
 - The user has pivoted to a new goal before this arc was declared. Write `CANCELLED` for the abandoned arc first.
 
 **Skip the job marker ONLY when ALL of these are true:**
@@ -34,7 +44,7 @@ Exactly one of: `SUCCESS`, `FAILED`, `CANCELLED` (uppercase).
 
 - `SUCCESS` requires positive, checkable evidence established in the session: tests run and passed, build green, diff demonstrably correct or question fully answered. "I made the change but did not or could not verify it" is `CANCELLED`, not `SUCCESS`. Self-verification is sufficient; user sign-off is not required.
 - `FAILED` is narrow: the fix did not work, the build cannot pass or the goal is objectively unachievable. For a `FAILED` arc, also set `failure_reason` to a brief plain-text cause (e.g. "tests failed: 3 assertion errors in auth module"). The cron forwards it to Revenium as `--metadata` on the job outcome. Omit `failure_reason` for `SUCCESS` and `CANCELLED`.
-- `CANCELLED` is the catch-all and the uncertainty-bias target: abandoned, interrupted, superseded or outcome genuinely uncertain. When in doubt, use `CANCELLED`.
+- Use `CANCELLED` for abandoned, interrupted or superseded work and for uncertain outcomes. When in doubt, use `CANCELLED`.
 
 ## Examples
 
@@ -50,7 +60,7 @@ User asked you to fix a bug. You wrote the fix but did not run the tests (no ter
 - `status`: `CANCELLED` because you made the change but could not verify it. Do NOT set `SUCCESS` here. If the user later confirms it works, that confirmation is a separate arc.
 
 **Example 3: Arc definitively failed (FAILED):**
-User asked you to make the CI pipeline green. After 3 attempts the underlying library has a known unresolved upstream bug that makes the goal objectively unachievable today.
+User asked you to make the CI pipeline green. After 3 attempts, you confirm that a known upstream library bug still blocks the build and has no workaround.
 - `agentic_job_id`: `fix-ci-upstream-blocker-9f2a`
 - `job_type`: `debugging`
 - `status`: `FAILED` (the goal is unachievable)
@@ -103,7 +113,7 @@ abstained. A disabled-path marker is therefore byte-identical to a pre-v1.5 one.
 | `assumptions.assumed_loaded_rate` | number | Finite, `0 < r <= maxLoadedRate` (default 500). |
 | `confidence` | number | `[0, 1]`. |
 | `evaluator`, `evaluator_version` | string | Recorded from the resolved evaluator, never read from its output. |
-| `evidence_class` | string | Resolved from the boundary registry for whichever evaluator ran, never read from its output. On the naked-LLM path that resolution always yields `MODEL_ESTIMATED`. |
+| `evidence_class` | string | Resolved from the boundary registry for whichever evaluator ran, never read from its output. On the LLM-only path that resolution always yields `MODEL_ESTIMATED`. |
 
 Every string field has `|`, newline and carriage return replaced with a space
 before persistence. The cron's job-outcome queue is `IFS='|'`-parsed and one
@@ -128,7 +138,7 @@ distinguishable after the fact.
 ladder: `ACTIVITY_MEASURED`, `OUTPUT_OBSERVED`, `OUTCOME_OBSERVED`,
 `MODEL_ESTIMATED`, `CUSTOMER_CONFIGURED`, `CUSTOMER_CONFIRMED`,
 `ASSOCIATIONAL`, `QUASI_EXPERIMENTAL_IMPACT`, `EXPERIMENTAL_IMPACT`. The
-naked-LLM path documented above always emits `MODEL_ESTIMATED`; no label
+LLM-only path documented above always emits `MODEL_ESTIMATED`; no label
 is ranked above or below another.
 
 ### Failed and cancelled arcs
@@ -138,50 +148,42 @@ is ranked above or below another.
 to show zero or negative ROI. Success is never inferred from a transcript that
 merely sounds productive.
 
-See "Abstention and the non-SUCCESS record" below: this statement is about
-the marker's `assessment` key, which stays absent exactly as described here.
-A separate sidecar record is now written for these arcs too. Its shape is
-covered there, not here.
+These arcs still get a sidecar record. See "Abstention and the non-SUCCESS record"
+for the fields it contains. The marker has no `assessment` key.
 
 ---
 
 ## The economic mechanism, net value, and cost reconciliation (Phase 44)
 
-Everything in this section describes the **`job_assessment` sidecar record**
-(`${STATE_DIR}/job-assessments/<sanitized_job_id>.jsonl`, see the "Job
-Assessment Sidecar" section of
-[`config-schema.md`](config-schema.md)), not the job marker documented above.
-This phase adds nothing to the frozen `kind: "job"` marker shape shown in the
-JSON example above; its `assessment` key stays the same 9-key summary it has
-been since v1.5, byte-unchanged. A reader looking for `net_value`,
-`supplied_costs`, `cost_coverage`, `economic_mechanism` or
-`double_counting_group` on the marker line will not find them there; they
-live on the sidecar record `hermes-report.sh` reads to build `--metadata`, where they ship
-under `costs.subtracted`, `costs`, `basis.mechanism` and `session`. `net_value` is not
-forwarded: `value.net` is computed by the reporter as `value.reported` less `costs.subtracted`.
+The **`job_assessment` sidecar record** lives at
+`${STATE_DIR}/job-assessments/<sanitized_job_id>.jsonl` (see "Job
+Assessment Sidecar" in [`config-schema.md`](config-schema.md)). The frozen
+`kind: "job"` marker still has the same 9-key `assessment`
+summary as v1.5, byte for byte.
+
+Only the sidecar holds `net_value`, `supplied_costs`, `cost_coverage`,
+`economic_mechanism` and `double_counting_group`. `hermes-report.sh` reads it
+to build `--metadata` under `costs.subtracted`, `costs`, `basis.mechanism`
+and `session`. Instead of forwarding `net_value`, the reporter calculates
+`value.net` as `value.reported` less `costs.subtracted`.
 
 One field of that record's prose reaches the wire: `assumptions.inferred_role` ships as
-`basis.role` on a **reportable** record. A candidate record strips `assumptions`, and with
-it the role. The sidecar's own `basis` sentence and the two narrative fields
+`basis.role` on a **reportable** record. Candidate records omit `assumptions` and the role. The sidecar's own `basis` sentence and the two narrative fields
 (`candidate_downstream_outcome`, `counterfactual_assumption`) stay local; the wire `basis`
 group is a different, allow-listed object (`schema_version` 2).
 
 ### The six economic mechanisms (EGV-05)
 
-Every sidecar record names an `economic_mechanism`, which states how the work
-produced value. Six flat, unordered values exist,
-mirroring the shape of the nine evidence-class labels above: `labor_substitution`,
+Each sidecar names an `economic_mechanism` describing how the work produced
+value. The six mechanisms have no ranking: `labor_substitution`,
 `augmentation_capacity_expansion`, `newly_enabled_work`,
 `quality_decision_improvement`, `risk_avoidance`, `incremental_revenue`.
 
 Three are evaluator-selectable: `labor_substitution`,
 `augmentation_capacity_expansion`, `newly_enabled_work`. Three are
 operator-declared only: `quality_decision_improvement`, `risk_avoidance`,
-`incremental_revenue`. A mechanism is a claim about the work, which the
-session transcript evidences, so the naked-LLM evaluator may choose among the
-three it can evidence from what it actually observed. Revenue, risk
-avoidance and quality or decision improvement are claims a transcript cannot
-support, so the evaluator may never assert them.
+`incremental_revenue`. The LLM can select only mechanisms the transcript supports. It cannot
+establish revenue, risk avoidance or improvements in quality or decisions.
 
 **Producible by an operator, never by the evaluator.** Phase 44 declared these
 three with no producer at all. Two now exist and both are operator-driven by
@@ -190,14 +192,11 @@ registrant that declares one at registration (Phase 54). The shipped
 `revenueCard` fixture declares `incremental_revenue`, reached by configuring
 `boundaries.valuation` plus a `revenueCard` entry.
 
-The evaluator still cannot select any of the three.
-`_resolve_economic_mechanism`'s membership test runs
-only against `EVALUATOR_MECHANISMS`, never the full set, so a transcript alone
-can never assert `quality_decision_improvement`, `risk_avoidance` or
-`incremental_revenue`. That is a structural guarantee, not a gap awaiting a
-producer. A mechanism a transcript cannot evidence must come from an operator
-who can. `quality_decision_improvement` and `risk_avoidance` still have no
-producer; the intended one remains a study reference.
+`_resolve_economic_mechanism` checks only `EVALUATOR_MECHANISMS`, so the
+transcript alone cannot establish `quality_decision_improvement`, `risk_avoidance`
+or `incremental_revenue`. Only an operator can make those claims.
+`quality_decision_improvement` and `risk_avoidance` still have no producer.
+The intended source is a study reference.
 
 An unrecognised value or one of the three operator-only mechanisms
 appearing in an evaluator response resolves to the `unknown` sentinel and
@@ -230,16 +229,12 @@ counterfactual human role by definition and asking for one is exactly what
 produces invented numbers. This abstention carries `abstention_reason:
 "mechanism_abstains_from_value"`.
 
-A `FAILED` or `CANCELLED` job now gets its own sidecar record too, built
-directly without the evaluator, carrying its `supplied_costs`, its
-`cost_coverage` and its `double_counting_group`, with the same value family
-absent (`abstention_reason: "not_evaluated_non_success"`). This is how
-negative ROI stays visible downstream WITHOUT this skill asserting a negative
-number it never measured: the job's real cost is present and no
-manufactured value sits opposite it. The marker-level statement in "Failed
-and cancelled arcs" above (no evaluator call, no `assessment` key on the
-marker) is unchanged; this is the separate sidecar record that now exists
-alongside that marker.
+For a `FAILED` or `CANCELLED` job, the skill writes a sidecar without calling the
+evaluator. It records `supplied_costs`, `cost_coverage` and `double_counting_group`
+but omits the same value fields (`abstention_reason: "not_evaluated_non_success"`).
+Actual costs can still show negative ROI downstream without an invented value.
+As described in "Failed
+and cancelled arcs", the marker has no `assessment` key.
 
 ### double_counting_group (EGV-16)
 
@@ -251,10 +246,8 @@ that rule and any session where a second job reached the file another way.
 It does not resolve cross-session or root-plus-subagent attribution. Job
 inference runs only when the session is its own root
 (`root_sid == session_id`), so a subagent session never independently
-produces a second assessment record to relate to its root's. Deliberately
-absent from the record: any allocation fraction, share or weight. An
-allocation is a causal claim and a naked LLM does not get to make one. The
-skill marks the relationship and stops there.
+produces a second assessment record to relate to its root's. The record contains no allocation fraction, share or weight.
+The model cannot establish how much value each job caused.
 
 ### The classified/unclassified/unallocated cost reconciliation (EGV-17)
 
@@ -275,11 +268,8 @@ observed total exactly: byte-exact for token fields, `Decimal`-exact for
 cost. Operators can see how much metered spend the skill attributed and how much
 it could not attribute.
 
-The partition is observability only. Nothing in the metering decision path
-consults it and no ledger line, CLI argument or reportability outcome
-depends on it. `unallocated` covers only rows for which a real
-`revenium meter completion` invocation was attempted and failed. It does
-not cover the several pre-attempt skip sites already in the reporter
-(already-ledgered, the growth guard, a zero delta or empty-split-rows), so
-expect it to read `0.000000` on a healthy tick and become nonzero only when
-a `revenium` invocation genuinely fails mid-tick.
+These totals do not affect metering, ledger entries, CLI arguments or reportability.
+`unallocated` counts only failed `revenium meter completion` calls. It excludes
+rows skipped before an attempt because the ledger already has them, the growth
+guard applies, the delta is zero or the split produced no rows. Expect `0.000000`
+unless a `revenium` call fails during the tick.

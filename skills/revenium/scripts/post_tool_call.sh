@@ -16,6 +16,8 @@ ensure_path
 # without reading stdin hangs the hook (RESEARCH.md Pitfall 1).
 payload="$(cat -)"
 
+consent_granted collectUsage || exit 0
+
 # Capture the tool call: parse payload, resolve session_id, apply success heuristic,
 # append a compact 8-key JSONL record. Guarded with || true so any Python failure
 # exits 0 and never blocks the agent (TOOLCAP-03, TOOLCAP-04).

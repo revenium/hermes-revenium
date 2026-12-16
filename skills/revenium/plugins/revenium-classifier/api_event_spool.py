@@ -40,7 +40,7 @@ import os
 import re
 from pathlib import Path
 
-from .classifier import STATE_DIR, _paths_for_session
+from .classifier import COLLECT_USAGE, STATE_DIR, _paths_for_session, consent_granted
 
 logger = logging.getLogger("revenium_classifier")
 
@@ -80,7 +80,10 @@ def _spool_dir_for_session(session_id: str) -> Path:
     (not frozen at import time) so tests can redirect it without a module
     reload.
     """
-    paths = _paths_for_session(session_id)
+    return _spool_dir_for_paths(_paths_for_session(session_id))
+
+
+def _spool_dir_for_paths(paths) -> Path:
     if paths.state_dir == STATE_DIR:
         override = os.environ.get("REVENIUM_EVENT_SPOOL_DIR")
         if override:
@@ -193,7 +196,10 @@ def _spool_api_request_inner(
         # a routine occurrence, not a defect to warn about every time).
         return
 
-    spool_dir = _spool_dir_for_session(str(session_id))
+    paths = _paths_for_session(str(session_id))
+    if not consent_granted(COLLECT_USAGE, paths):
+        return
+    spool_dir = _spool_dir_for_paths(paths)
     spool_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     # Ensure 0o700 even if a prior process (e.g. common.sh's eager mkdir -p)
     # created the dir first with a umask-constrained mode (mirrors

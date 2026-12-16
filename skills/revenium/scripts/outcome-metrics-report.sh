@@ -251,6 +251,7 @@ main() {
     warn "outcome-metrics: revenium CLI not found; skipping"
     exit 0
   fi
+  exit_without_consent reportToRevenium "outcome metrics"
   if ! has_outcome_metrics_verb; then
     # Fail open and SILENT-ish: every install on a CLI without the verb would
     # otherwise warn every minute forever.
