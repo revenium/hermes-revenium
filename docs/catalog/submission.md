@@ -2,7 +2,7 @@
 
 [← Documentation index](../README.md)
 
-The entry to add is [`revenium.yaml`](revenium.yaml), as `plugin-catalog/revenium.yaml` in `NousResearch/hermes-agent`. Before opening the PR, commit a release candidate, put its full 40-character SHA in `sha` and check that `version` in the entry matches `skills/revenium/plugin.yaml`.
+The entry to add is [`revenium.yaml`](revenium.yaml), as `plugin-catalog/revenium.yaml` in `NousResearch/hermes-agent`. The entry pins release candidate `e9b01da4fef70e0f92dad959563da4828260774b` on `main`, which carries `version` 1.0.0 to match `skills/revenium/plugin.yaml`. If the plugin changes before you open the PR, pin the new commit and check the versions again.
 
 Analysis used hermes-agent `08b86d163caedc53e3ac051a9b493c5ea152260b` (2026-12-13) and hermes-official-plugins `a42a3b2208a9ea3ab20e9a48b9878ed18a51f9d2`.
 
