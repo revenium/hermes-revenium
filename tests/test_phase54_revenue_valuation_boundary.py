@@ -28,6 +28,7 @@ cross-module drift guard, and the silence-is-identical contract test).
 import ast
 import importlib.util
 import json
+import logging
 import os
 import shlex
 import shutil
@@ -38,6 +39,7 @@ import unittest
 from pathlib import Path
 
 from tests._compat_helpers import build_shim, build_state_db, meta_path, run_script, SCRIPTS_DIR
+from tests._log_helpers import captured_logs
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / 'skills' / 'revenium' / 'plugins' / 'revenium-classifier'
@@ -402,12 +404,13 @@ class OperatorBoundKeyTests(_ValuationBoundaryTestCase):
 
     def test_happy_path_prices_and_emits_no_log(self):
         val = _load_valuation()
-        with self.assertNoLogs('revenium_classifier.valuation', level='WARNING'):
+        with captured_logs('revenium_classifier.valuation', logging.WARNING) as records:
             got = val._revenue_card_valuation_fixture(
                 {'currency': 'USD'},
                 {'revenueCard': {'k': {'grossPerJob': self._DISTINCTIVE_GROSS}},
                  'revenueCardKey': 'k'},
             )
+        self.assertEqual([], [r.getMessage() for r in records])
         self.assertIsNotNone(got)
         self.assertEqual(self._DISTINCTIVE_GROSS, got['estimated_value'])
 
