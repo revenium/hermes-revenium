@@ -11,6 +11,7 @@ import contextvars
 import importlib.util
 import itertools
 import json
+import logging
 import os
 import shutil
 import sys
@@ -21,6 +22,8 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
+
+from tests._log_helpers import captured_logs
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / "skills" / "revenium"
@@ -1025,8 +1028,9 @@ class HookStderrTests(unittest.TestCase):
         self.assertTrue(any(m.endswith("x" * 500) for m in messages))
 
     def test_a_silent_hook_logs_nothing(self):
-        with self.assertNoLogs("revenium_hermes", level="WARNING"):
+        with captured_logs("revenium_hermes", logging.WARNING) as records:
             self.run_script("echo '{}'\n")
+        self.assertEqual([], [r.getMessage() for r in records])
 
 
 class ClassifierProfileConsentTests(unittest.TestCase):
