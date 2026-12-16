@@ -42,6 +42,10 @@ class StatePaths:
         return self.hermes_home / "config.yaml"
 
     @property
+    def shell_hooks_allowlist_file(self) -> Path:
+        return self.hermes_home / "shell-hooks-allowlist.json"
+
+    @property
     def agent_name(self) -> str:
         """The AGENT dimension, as default_agent_name_for_profile in common.sh
         derives it. Like REVENIUM_STATE_DIR, the process's own override

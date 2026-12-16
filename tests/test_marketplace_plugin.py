@@ -145,7 +145,8 @@ class PluginHarness(unittest.TestCase):
         self.plugin_dir = self.home / "plugins" / "revenium"
         shutil.copytree(SKILL, self.plugin_dir, ignore=shutil.ignore_patterns("__pycache__", "test-payloads"))
         self.state = self.home / "state" / "revenium"
-        env = {k: v for k, v in os.environ.items() if not k.startswith("REVENIUM_")}
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith("REVENIUM_") and k != "HERMES_ACCEPT_HOOKS"}
         env["HERMES_HOME"] = str(self.home)
         patcher = mock.patch.dict(os.environ, env, clear=True)
         patcher.start()
@@ -554,23 +555,145 @@ class OwnershipTests(PluginHarness):
         self.assertEqual([], self.files_under("markers"))
         self.assertEqual([], self.files_under("api-events"))
 
-    def test_registered_legacy_shell_hooks_own_enforcement(self):
-        self.write_halt()
+    LEGACY = "/h/.hermes/skills/revenium/scripts/{}.sh"
+
+    def legacy_hooks(self, parsed, approvals=None, text="hooks: {}\n"):
+        """Write config.yaml and an optional allowlist, and return the patch that
+        stands in for Hermes' public YAML parser plus the texts it was given."""
         self.home.mkdir(parents=True, exist_ok=True)
-        (self.home / "config.yaml").write_text(
-            "hooks:\n  pre_tool_call:\n    - command: /h/.hermes/skills/revenium/scripts/pre_tool_call.sh\n")
+        (self.home / "config.yaml").write_text(text)
+        if approvals is not None:
+            (self.home / "shell-hooks-allowlist.json").write_text(json.dumps({"approvals": approvals}))
+        seen = []
+
+        def safe_load(config_text):
+            seen.append(config_text)
+            return parsed
+
+        return mock.patch.dict(sys.modules, {"hermes_yaml": SimpleNamespace(safe_load=safe_load)}), seen
+
+    def entry(self, event, **extra):
+        return {"command": self.LEGACY.format(event), **extra}
+
+    def approval(self, event, command_event=None):
+        return {"event": event, "command": self.LEGACY.format(command_event or event)}
+
+    def yaml_for(self, event, *lines):
+        return f"hooks:\n  {event}:\n    - command: {self.LEGACY.format('pre_tool_call')}\n" + "".join(
+            f"      {line}\n" for line in lines)
+
+    def halted_pre_tool_call(self, parsed, approvals=None, text="hooks: {}\n"):
+        self.write_halt()
         ctx, _, _ = self.load({"enforce_budgets": True})
-        self.assertIsNone(ctx.fire("pre_tool_call", session_id="s1", tool_name="terminal", args={}))
+        patch, seen = self.legacy_hooks(parsed, approvals, text)
+        with patch:
+            verdict = ctx.fire("pre_tool_call", session_id="s1", tool_name="terminal", args={})
+        return verdict, seen
+
+    def test_registered_legacy_shell_hooks_own_enforcement(self):
+        verdict, _ = self.halted_pre_tool_call(
+            {"hooks": {"pre_tool_call": [self.entry("pre_tool_call")]}}, [self.approval("pre_tool_call")])
+        self.assertIsNone(verdict)
 
     def test_a_legacy_hook_owns_only_its_own_event_and_a_commented_line_owns_nothing(self):
         self.write_halt()
-        self.home.mkdir(parents=True, exist_ok=True)
-        (self.home / "config.yaml").write_text(
-            "hooks:\n  pre_llm_call:\n    - command: /h/.hermes/skills/revenium/scripts/pre_llm_call.sh\n"
-            "  # pre_tool_call:\n  #   - command: /h/.hermes/skills/revenium/scripts/pre_tool_call.sh\n")
         ctx, _, _ = self.load({"enforce_budgets": True})
-        self.assertIsNone(ctx.fire("pre_llm_call", session_id="s1"))
-        self.assertEqual("block", ctx.fire("pre_tool_call", session_id="s1", tool_name="t", args={})["action"])
+        patch, _ = self.legacy_hooks(
+            {"hooks": {"pre_llm_call": [self.entry("pre_llm_call")]}},
+            [self.approval("pre_llm_call"), self.approval("pre_tool_call")],
+            text="hooks:\n  pre_llm_call:\n    - command: " + self.LEGACY.format("pre_llm_call") + "\n"
+                 "  # pre_tool_call:\n  #   - command: " + self.LEGACY.format("pre_tool_call") + "\n")
+        with patch:
+            self.assertIsNone(ctx.fire("pre_llm_call", session_id="s1"))
+            self.assertEqual("block", ctx.fire("pre_tool_call", session_id="s1", tool_name="t", args={})["action"])
+
+    def test_a_script_path_in_a_trailing_comment_owns_nothing(self):
+        verdict, _ = self.halted_pre_tool_call(
+            {"hooks": {}}, [self.approval("pre_tool_call")],
+            text="hooks: {}  # was " + self.LEGACY.format("pre_tool_call") + "\n")
+        self.assertEqual("block", verdict["action"])
+
+    def test_a_script_path_in_an_unrelated_setting_owns_nothing(self):
+        path = self.LEGACY.format("pre_tool_call")
+        verdict, _ = self.halted_pre_tool_call(
+            {"notes": f"see {path}"}, [self.approval("pre_tool_call")], text=f"notes: see {path}\n")
+        self.assertEqual("block", verdict["action"])
+
+    def test_an_entry_hermes_would_not_run_owns_nothing(self):
+        verdict, _ = self.halted_pre_tool_call(
+            {"hooks": {"pre_tool_call": [self.entry("pre_tool_call")]}}, approvals=[],
+            text=self.yaml_for("pre_tool_call"))
+        self.assertEqual("block", verdict["action"])
+
+    def test_an_entry_with_a_matcher_owns_nothing(self):
+        verdict, _ = self.halted_pre_tool_call(
+            {"hooks": {"pre_tool_call": [self.entry("pre_tool_call", matcher="terminal")]}},
+            [self.approval("pre_tool_call")], text=self.yaml_for("pre_tool_call", "matcher: terminal"))
+        self.assertEqual("block", verdict["action"])
+
+    def test_an_entry_under_another_event_owns_nothing(self):
+        verdict, _ = self.halted_pre_tool_call(
+            {"hooks": {"post_tool_call": [self.entry("pre_tool_call")]}},
+            [self.approval("post_tool_call", "pre_tool_call")], text=self.yaml_for("post_tool_call"))
+        self.assertEqual("block", verdict["action"])
+
+    def test_an_unavailable_yaml_parser_leaves_enforcement_with_the_plugin(self):
+        self.write_halt()
+        ctx, _, _ = self.load({"enforce_budgets": True})
+        self.legacy_hooks({}, [self.approval("pre_tool_call")])
+        with mock.patch.dict(sys.modules, {"hermes_yaml": None}):
+            verdict = ctx.fire("pre_tool_call", session_id="s1", tool_name="terminal", args={})
+        self.assertEqual("block", verdict["action"])
+
+    def test_the_config_is_read_through_hermes_public_yaml_parser(self):
+        text = "hooks:\n  pre_tool_call: []\n"
+        _, seen = self.halted_pre_tool_call({"hooks": {}}, text=text)
+        self.assertEqual([text], seen)
+
+    def active_legacy_hook(self, hook, how):
+        parsed = {"hooks": {hook: [self.entry(hook)]}}
+        if how == "allowlist":
+            return parsed, [self.approval(hook)], {}
+        if how == "hooks_auto_accept: True":
+            return {**parsed, "hooks_auto_accept": True}, [], {}
+        if how == "hooks_auto_accept: yes":
+            return {**parsed, "hooks_auto_accept": "yes"}, [], {}
+        return parsed, [], {"HERMES_ACCEPT_HOOKS": "1"}
+
+    def test_an_active_legacy_hook_makes_the_plugin_stand_down_without_running_its_script(self):
+        for how in ("allowlist", "hooks_auto_accept: True", "hooks_auto_accept: yes", "HERMES_ACCEPT_HOOKS"):
+            for hook in ("pre_llm_call", "pre_tool_call", "post_tool_call"):
+                with self.subTest(how=how, hook=hook):
+                    ctx, _, module = self.load({"enforce_budgets": True})
+                    parsed, approvals, environ = self.active_legacy_hook(hook, how)
+                    patch, _ = self.legacy_hooks(parsed, approvals)
+                    with patch, mock.patch.dict(os.environ, environ), \
+                            mock.patch.object(module, "run_hook_script") as run:
+                        result = ctx.fire(hook, session_id="s1", tool_name="terminal", args={})
+                    self.assertIsNone(result)
+                    run.assert_not_called()
+
+    def test_without_a_legacy_hook_the_plugin_runs_each_script(self):
+        for hook in ("pre_llm_call", "pre_tool_call", "post_tool_call"):
+            with self.subTest(hook=hook):
+                ctx, _, module = self.load({"enforce_budgets": True})
+                patch, _ = self.legacy_hooks({"hooks": {}})
+                with patch, mock.patch.object(module, "run_hook_script") as run:
+                    ctx.fire(hook, session_id="s1", tool_name="terminal", args={})
+                run.assert_called_once()
+
+    def test_status_names_the_owner_of_the_hooks_from_the_effective_registration(self):
+        owners = {}
+        for name, parsed, text in (
+                ("commented", {"hooks": {}}, "hooks: {}  # " + self.LEGACY.format("pre_tool_call") + "\n"),
+                ("active", {"hooks": {"pre_tool_call": [self.entry("pre_tool_call")]}}, "hooks: x\n")):
+            ctx, _, module = self.load({"enforce_budgets": True})
+            patch, _ = self.legacy_hooks(parsed, [self.approval("pre_tool_call")], text)
+            with patch, mock.patch.object(module, "missing_tools", return_value=[]), \
+                    mock.patch("builtins.print") as printed:
+                ctx.cli["revenium"][1](SimpleNamespace(action="status", json=True))
+            owners[name] = json.loads(printed.call_args_list[-1].args[0])["owners"]["hooks"]
+        self.assertEqual({"commented": "revenium", "active": "config.yaml shell hooks"}, owners)
 
     def test_one_classification_per_session_when_hooks_fire_twice(self):
         llm = FakeLlm("code_review")

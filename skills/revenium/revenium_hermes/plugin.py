@@ -124,7 +124,7 @@ class ReveniumPlugin:
         def callback(**kwargs):
             try:
                 paths = self._prepare()
-                if ownership.legacy_shell_hook_registered(paths.hermes_config_file, script.name):
+                if ownership.legacy_shell_hook_registered(paths, hook):
                     return None
                 return run_hook_script(script, hook, kwargs, paths.script_env(), self._profile_name())
             except Exception as exc:
@@ -289,8 +289,7 @@ class ReveniumPlugin:
             plugin_governs_consent=governs,
             missing=missing_tools(),
             legacy_classifier=ownership.legacy_classifier_enabled(self.ctx),
-            legacy_hooks=any(ownership.legacy_shell_hook_registered(paths.hermes_config_file, f"{hook}.sh")
-                             for hook in SCRIPT_HOOKS),
+            legacy_hooks=any(ownership.legacy_shell_hook_registered(paths, hook) for hook in SCRIPT_HOOKS),
             crontab_owner=ownership.crontab_owns_pipeline(paths.cron_heartbeat_file),
             runtime=read_json(paths.plugin_runtime_file),
         )
