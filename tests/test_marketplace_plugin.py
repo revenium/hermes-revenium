@@ -505,6 +505,66 @@ class ConsentAdoptionTests(PluginHarness):
         self.assertIn("consent adopt", str(printed.call_args_list[0].args[0]))
 
 
+class ImmediateRevocationTests(PluginHarness):
+    """The clock stays frozen in every test: a revocation must not wait for a cache to expire."""
+
+    def frozen(self, module):
+        return mock.patch.object(module, "time", SimpleNamespace(time=lambda: 1_000_000.0))
+
+    def api_lines(self):
+        path = self.state / "api-events" / "s1.jsonl"
+        return len(path.read_text().splitlines()) if path.exists() else 0
+
+    def fire_api(self, ctx, request_id):
+        ctx.fire("post_api_request", **{**API_REQUEST, "api_request_id": request_id})
+
+    def test_switching_collection_off_stops_the_next_request_and_back_on_records_again(self):
+        ctx, _, module = self.load({"collect_usage": True})
+        with self.frozen(module):
+            self.fire_api(ctx, "A")
+            self.assertEqual(1, self.api_lines())
+            ctx.settings["collect_usage"] = False
+            self.fire_api(ctx, "B")
+            self.assertEqual(1, self.api_lines())
+            self.assertIs(False, self.consent()["collectUsage"])
+            ctx.settings["collect_usage"] = True
+            self.fire_api(ctx, "C")
+            self.assertEqual(2, self.api_lines())
+
+    def test_revoking_budget_enforcement_unblocks_the_very_next_tool_call(self):
+        self.write_halt()
+        ctx, _, module = self.load({"enforce_budgets": True})
+        with self.frozen(module):
+            self.assertEqual("block", ctx.fire("pre_tool_call", session_id="s1", tool_name="t", args={})["action"])
+            ctx.settings["enforce_budgets"] = False
+            self.assertIsNone(ctx.fire("pre_tool_call", session_id="s1", tool_name="t", args={}))
+        self.assertIs(False, self.consent()["enforceBudgets"])
+
+    def test_revoking_classification_stops_the_very_next_session_from_being_classified(self):
+        llm = FakeLlm("code_review")
+        ctx, _, module = self.load({"classify_tasks": True}, llm=llm)
+        with self.frozen(module):
+            ctx.fire("post_llm_call", session_id="s1", user_message="a", assistant_response="b")
+            ctx.settings["classify_tasks"] = False
+            calls_before = len(llm.calls)
+            ctx.fire("post_llm_call", session_id="s2", user_message="a", assistant_response="b")
+        self.assertEqual(["s1.jsonl"], self.files_under("markers"))
+        self.assertEqual(calls_before, len(llm.calls))
+
+    def test_an_installer_record_is_never_rewritten_by_flipping_a_setting(self):
+        self.state.mkdir(parents=True)
+        installer = {**{c: True for c in CAPABILITIES}, "estimateJobValue": False, "source": "installer"}
+        (self.state / "consent.json").write_text(json.dumps(installer))
+        before = (self.state / "consent.json").read_bytes()
+        ctx, _, module = self.load({"collect_usage": True})
+        with self.frozen(module):
+            for request_id, value in (("A", True), ("B", False), ("C", True)):
+                ctx.settings["collect_usage"] = value
+                self.fire_api(ctx, request_id)
+                self.assertEqual(before, (self.state / "consent.json").read_bytes())
+        self.assertEqual(3, self.api_lines())
+
+
 class EnforcementTests(PluginHarness):
     def test_pre_tool_call_blocks_while_halted_with_enforcement_consent(self):
         self.write_halt()
