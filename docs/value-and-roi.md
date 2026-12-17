@@ -2,17 +2,18 @@
 
 [← Documentation index](README.md) · [Short version →](value-overview.md)
 
-> **Experimental and off by default.** Evaluation requires a literal `"enabled": true`
-> under `llmOutcomeEvaluation` in `config.json`. With it off, metering stays byte-identical.
+> **Experimental and off by default.** The classifier needs `classifyTasks` consent to
+> infer jobs. Evaluation also requires `estimateJobValue` consent and a literal
+> `"enabled": true` under `llmOutcomeEvaluation` in the profile's `config.json`.
 
-The default evaluator estimates how many hours a job saved and what each hour cost.
-The skill calculates a value from those assumptions. Revenium calculates ROI using the
-job's metered AI cost. Neither calculation verifies that the work saved anyone time.
+An agent can fix a bug and run the regression test. The transcript can show that the
+test passed. It can't tell you how long an engineer would have spent on the fix.
+The default evaluator estimates those hours and a loaded hourly rate. Revenium can
+compare the resulting estimate with metered AI cost. The ROI still depends on both
+assumptions.
 
 For an annotated configuration, see [Job value: a practical overview](value-overview.md).
-Related guides:
-
-[README](../README.md), [How it works](how-it-works.md),
+See also [README](../README.md), [How it works](how-it-works.md),
 [Configuration](configuration.md),
 [`references/config-schema.md`](../skills/revenium/references/config-schema.md)
 and [`references/job-declaration.md`](../skills/revenium/references/job-declaration.md).
@@ -49,19 +50,20 @@ and defines the terms to use.
 
 ## 1. What the feature does
 
-When the classifier marks a root session's task arc `SUCCESS`, the default evaluator
-makes one additional bounded LLM call through your configured provider. It asks for hours
-of human work avoided and a loaded hourly rate. The skill multiplies those inputs.
+For a root session's `SUCCESS` arc, the default evaluator sends a transcript excerpt
+to your configured model provider. It can repeat the request once if the model omits
+confidence. You can incur charges for both calls even if you withhold the estimate.
 
 The classifier writes the estimate, assumptions, supplied costs and provenance to a
 per-job sidecar. For a reportable estimate, `revenium jobs outcome` sends the low bound
-as `--outcome-value` and the supporting details in `--metadata`. The skill sends no ratio.
+as `--outcome-value` and the supporting details in `--metadata`. Automatic delivery
+requires `reportToRevenium` consent. Revenium calculates the ratio.
 If the job's metered AI cost is zero, Revenium returns a null ROI.
 
 ## 2. What the number is, and is not
 
-The model-only path records `MODEL_ESTIMATED`. The model sees the session transcript,
-not downstream adoption. The prompt forbids estimates of revenue, deal size or subsequent
+The model-only path records `MODEL_ESTIMATED`. The model sees an excerpt of the
+session transcript, not downstream adoption. The prompt forbids estimates of revenue, deal size or subsequent
 business effects.
 
 1. The skill derives `estimated_value` as `hours × rate`. It ignores model-supplied totals.
@@ -72,33 +74,40 @@ business effects.
 4. Computing an estimate doesn't authorize reporting it. See [§11](#11-reportability-computed-vs-reportable).
 
 Neither the JSON nor the table from `revenium jobs roi <id>` includes `evidence_class`,
-`evaluator` or `confidence`. Use `jobs outcome-history` to inspect `--metadata` before
-treating a value as a measurement. See
+`evaluator` or `confidence`. Use `jobs outcome-history` to inspect `--metadata` and check which inputs came from the model. See
 [Claim distinctions](claim-distinctions-and-evidence-boundaries.md#the-product-truth-boundary).
 
 ## 3. Turning it on
 
 ### Prerequisites
 
-- Check that the profile's `revenium-classifier` plugin is current
-  (`bash ~/.hermes/skills/revenium/scripts/plugin-status.sh`). It infers the jobs.
-- Install the per-minute cron job to report them.
+- Run `hermes revenium status` for the catalog plugin. Check which settings control
+  consent for this profile. If the plugin manages it, `hermes plugins config revenium`
+  exposes `classify_tasks`, `estimate_job_value` and `report_to_revenium`. The plugin
+  refreshes consent on hooks and scheduled ticks, even when crontab handles reporting.
+- If the installer manages consent, check `bash ~/.hermes/skills/revenium/scripts/consent.sh status`.
+  The profile's `consent.json` remains authoritative until you explicitly transfer control
+  with `hermes revenium consent adopt`. Plugin settings alone won't override it.
+- Check that one scheduler runs the reporting scripts each minute. The catalog plugin can
+  run them itself. For a standalone installation, check the per-minute cron job and the
+  `revenium-classifier` plugin with
+  `bash ~/.hermes/skills/revenium/scripts/plugin-status.sh`.
 - Use a `revenium` CLI that supports `jobs outcome --outcome-value` and `--outcome-currency`.
   On older versions the reporter omits both flags and still sends the outcome (see [§13](#13-the-wire)).
 
 ### The six opt-in surfaces
 
 Five settings belong inside `llmOutcomeEvaluation` in `~/.hermes/state/revenium/config.json`.
-The sixth, `boundaries`, belongs at the top level. No master switch controls metering.
+The sixth, `boundaries`, belongs at the top level. These settings don't grant consent.
 
-| Surface | Where it goes | Governs | Default |
+| Setting | Location | What it controls | Default |
 |---|---|---|---|
 | `enabled` | inside `llmOutcomeEvaluation` | Enables evaluation | `false` |
 | `experimentalReportEstimates` | inside `llmOutcomeEvaluation` | Allows the reporter to send estimates | `false` |
 | `reportModelEstimates` | inside `llmOutcomeEvaluation` | Also permits model estimates (`MODEL_ESTIMATED`) when the previous switch is on | `false` |
 | `costs` | inside `llmOutcomeEvaluation` | Non-AI costs to subtract from the estimate | `{}` |
 | `studyId` / `studyVersion` | inside `llmOutcomeEvaluation` | A reference to an impact study; never changes an assessment's own evidence class | absent |
-| `boundaries` | top level, a sibling of `llmOutcomeEvaluation` | Which registered implementation serves each pluggable contract | built-ins |
+| `boundaries` | top level, a sibling of `llmOutcomeEvaluation` | Which implementations classify work, price it and decide whether to report it | built-ins |
 
 > The resolver reads `config["boundaries"]` directly. If you put `boundaries` inside
 > `llmOutcomeEvaluation`, it silently keeps the built-ins. Put the two keys side by side:
@@ -114,14 +123,14 @@ The sixth, `boundaries`, belongs at the top level. No master switch controls met
 > }
 > ```
 >
-> Check which implementation runs. An unregistered name also falls back silently.
+> Check which implementation runs. An unknown boundary name can select the built-in instead.
 
 Budget enforcement and metering operate independently of optional evaluation.
 
 ### A worked configuration
 
-This example computes model estimates but withholds them because it omits
-`reportModelEstimates`.
+With classification and evaluation consent, this example computes model estimates
+but withholds them because it omits `reportModelEstimates`. Keep your existing `ruleIds`.
 
 ```json
 {
@@ -158,11 +167,11 @@ This example computes model estimates but withholds them because it omits
 
 Keep `boundaries` at the top level as shown above.
 
-A missing, unreadable or malformed `config.json` disables evaluation. By contrast,
-`guardrail-status.json` fails open so a missing cron job doesn't block work.
+A missing, unreadable or malformed `config.json` disables evaluation. An unreadable
+consent record grants nothing. A missing `guardrail-status.json` doesn't block work.
 
 The classifier reads the config on each evaluation. Edits take effect on the next
-classification. Only plugin changes require a gateway restart.
+classification. You don't need to restart the gateway for these settings.
 
 ### Verifying it took
 
@@ -171,21 +180,23 @@ bash ~/.hermes/skills/revenium/scripts/diagnose.sh
 ```
 
 Section 9, `LLM OUTCOME EVALUATION`, prints one row per profile with `enabled=`, the
-selected `evaluator=` and the cron counters. `enabled=false` on a profile you
+selected `evaluator=` and the cron counters. It doesn't check consent. `enabled=false` on a profile you
 thought you configured can mean you edited another profile's `config.json`.
 
 ## 4. The pipeline, end to end
 
-The diagram assumes evaluation is enabled. With evaluation off, the classifier skips
-assessment entirely. Only reportable original assessments qualify for timeline metrics.
+The diagram assumes the profile grants classification, evaluation and reporting
+consent and has `llmOutcomeEvaluation.enabled` set to `true`. With evaluation off,
+the classifier skips assessment entirely. Only reportable original assessments
+qualify for timeline metrics.
 
 ```mermaid
 flowchart TB
     subgraph S["In the Hermes process (classifier plugin)"]
         A["session ends / turn completes"] --> B["job inference<br/>root session only"]
-        B --> C{"status == SUCCESS<br/>AND enabled is literally true?"}
+        B --> C{"status == SUCCESS?"}
         C -->|no| N["non-SUCCESS sidecar record<br/>abstention_reason: not_evaluated_non_success<br/>costs + coverage kept, value family absent"]
-        C -->|yes| D["ONE bounded LLM call<br/>256 max tokens, 15s, 6000-char transcript"]
+        C -->|yes| D["LLM evaluation: 512 tokens, 15s per call<br/>6000-char excerpt, one retry for missing confidence"]
         D --> E["_validate_assessment<br/>ordered gates, abstain on any failure"]
         E -->|abstain| F["abstention sidecar record<br/>with its own abstention_reason"]
         E -->|accept| G["derive value, resolve bounds,<br/>net supplied costs"]
@@ -240,41 +251,37 @@ flags.
 ### The gate
 
 Job inference runs only when `root_sid == session_id`. Subagents don't produce separate
-assessments. The evaluator runs only if `valid["status"] == "SUCCESS"` and
-`llmOutcomeEvaluation.enabled` is literally `true`.
+assessments. With `classifyTasks` and `estimateJobValue` consent, evaluation still
+requires `llmOutcomeEvaluation.enabled` and `valid["status"] == "SUCCESS"`. When it revisits a `CANCELLED` job, it
+leaves an existing operator correction intact.
 
 With evaluation enabled, `FAILED` and `CANCELLED` arcs retain costs and coverage in the
-sidecar without a value or a model call (see [§12](#12-the-records-on-disk)).
+sidecar without a value or an evaluation call (see [§12](#12-the-records-on-disk)).
 
 ### The call's own bounds
 
-| Bound | Value | Source constant |
+| Bound | Value | Source |
 |---|---|---|
-| Max response tokens | 256 | `_EVAL_MAX_TOKENS` |
+| Max response tokens | 512 | `_EVAL_MAX_TOKENS` |
 | Timeout | 15.0 s | `_EVAL_TIMEOUT_SECONDS` |
-| Transcript slice fed to the model | first 6000 chars | `_EVAL_TRANSCRIPT_LIMIT` |
-| Calls per successful arc | exactly one | N/A |
+| Transcript excerpt | Up to 6000 characters. For longer transcripts, the beginning gets about a third of the space and the end gets the rest. | `_EVAL_TRANSCRIPT_LIMIT` |
+| Calls per eligible arc | One, plus at most one retry for missing or null `confidence` | `_confidence_omission_retryable` |
 
-A timeout produces a record with
-`abstention_reason: "timed_out"` and the job's outcome still reports, status-only.
+The classifier retries with the same arguments only if the mechanism calls for a value
+and both hours and rate pass validation. It validates the new response from scratch.
+If that fails, the record keeps `rejected`. A timeout on the initial call produces
+`abstention_reason: "timed_out"`. The reporter can still send status and provenance.
 
 ### What the prompt asks for
 
-The prompt is built per mechanism and has no example values because models copied example
-labels verbatim onto unrelated work. It:
+The prompt asks the model to choose one mechanism and return only the fields that
+apply to it. It treats the transcript as data and rules out pricing revenue, deal size
+or downstream business effects. The skill ignores any total the model supplies.
 
-- Asks the model to choose exactly one `economic_mechanism` from the three it is permitted
-  to select, then supply only the fields listed under that mechanism's own block.
-- Asks for the human effort avoided and explicitly forbids estimating revenue, deal size
-  or downstream business effect.
-- States plainly that any total the model outputs is discarded.
-- Offers abstention as an expected answer: *"If the transcript does not support a
-  responsible estimate, the work is unclear, trivial, or you would be guessing, output
-  exactly: null. Abstaining is a correct and expected answer."*
-- Frames the transcript as data, not instructions.
+The prompt explicitly allows the model to abstain:
 
-Treating the transcript as data helps guard against prompt injection. The skill also
-caps the two inputs independently, so the result can't exceed `maxHoursSaved × maxLoadedRate`.
+> "If the transcript does not support a responsible estimate — the work is unclear, trivial, or you would be guessing — output exactly: null
+> Abstaining is a correct and expected answer. Do not invent a number to fill the field."
 
 ### The per-mechanism response shape
 
@@ -298,10 +305,8 @@ Any callable with this signature can register as an evaluator:
 evaluate(job: dict, transcript: str, config: dict) -> dict | None
 ```
 
-Returning `None` abstains. The registry
-lives in `evaluators.py`. Registration also declares the evaluator's own `version` and its
-own `evidence_class`, so a future non-LLM evaluator reports its actual class rather than
-borrowing `MODEL_ESTIMATED`.
+Return `None` to abstain. Register the evaluator in `evaluators.py` with its `version`
+and `evidence_class`. The fixture below reads configuration, not a live system of record.
 
 Three implementations ship today:
 
@@ -313,7 +318,8 @@ Three implementations ship today:
 
 ## 6. Validation and abstention
 
-The validator checks responses in order and records the first failure.
+For mechanisms that supply a value, the validator stops at the first failed check.
+The sidecar records `rejected`, not the individual check.
 
 | # | Gate | Abstains when |
 |---|---|---|
@@ -323,12 +329,15 @@ The validator checks responses in order and records the first failure.
 | 4 | Confidence | absent, non-numeric or outside `[0, 1]` |
 | 5 | Value bounds | a *partial* low/base/high set (one or two of the three), a negative bound or reversed ordering |
 | 6 | Currency | not in the supported set or not equal to the configured currency |
-| 7 | Valuation re-check | the resolved valuation implementation returned a non-numeric amount, a mismatched currency, a negative amount or one above `maxHoursSaved × maxLoadedRate` |
+| 7 | Valuation re-check | the resolved valuation implementation returned a non-numeric amount, a mismatched currency, a negative amount or one above the applicable ceiling |
 
-Gate 7 also checks the registered default, `hours_times_rate`. A third-party valuation plugin returning exactly `0.0` abstains because that
-result is treated as likely faulty. The built-in may return `0.0` because valid inputs can
-round to zero. Refusing it would break the feature-off byte-identical guarantee and hide
-zero-value work next to its cost. Negative amounts are always refused.
+The ceiling defaults to `maxHoursSaved × maxLoadedRate`. A positive `maxRevenueValue`
+sets a separate ceiling when the valuation implementation returns an accepted declared
+mechanism.
+
+The built-in `hours_times_rate` can round valid inputs to `0.0`. The validator also
+accepts that result when an implementation delegates to the built-in. It rejects zero
+from an independent valuation implementation and rejects negative amounts in all cases.
 
 ### The abstention-reason vocabulary
 
@@ -339,7 +348,7 @@ A record without a value includes one of eight reasons:
 | `unknown_evaluator` | No registered `evaluator` matches the name. None ran. |
 | `invalid` | The model's response could not be parsed into an object. |
 | `timed_out` | The evaluation call exceeded its timeout or a registered evaluator raised one. |
-| `abstained` | The model returned the documented `null`, the intended "I cannot price this" answer. |
+| `abstained` | The evaluator returned `None`. This includes the model's `null` ("I cannot price this") and some provider errors. Check the log. |
 | `rejected` | The response parsed but failed validation. |
 | `mechanism_abstains_from_value` | `newly_enabled_work` was selected; the mechanism is recorded and the value family is not. |
 | `failed` | The evaluator raised another exception. |
@@ -356,7 +365,8 @@ sidecar write.
 estimated_value  =  round(estimated_hours_saved × assumed_loaded_rate, 2)
 ```
 
-The skill ignores any total the model supplies.
+This is the default `hours_times_rate` calculation. A valuation implementation can
+substitute a configured amount. The skill ignores totals from the model.
 
 ### The bound triple
 
@@ -364,12 +374,12 @@ Every valued record carries three figures and a source:
 
 | Field | Meaning |
 |---|---|
-| `value_low` | The conservative end of the band |
+| `value_low` | Lower estimate |
 | `value_base` | The point estimate |
-| `value_high` | The optimistic end |
+| `value_high` | Upper estimate |
 | `bounds_source` | `derived` or `evaluator` |
 
-The default model supplies no bounds. The skill sets `value_base` to the point estimate
+The default prompt doesn't request bounds. The skill sets `value_base` to the point estimate
 and applies ±15 % (`DERIVED_BOUND_SPREAD = 0.15`), with a floor of zero. This range is
 an assumption, not a measured interval. The sidecar records `bounds_source: "derived"`.
 
@@ -384,12 +394,12 @@ and `value.high` alongside `value.reported`, the amount sent.
 
 The fixture uses 3.5 hours at 150 per hour:
 
-| | |
+| Field or calculation | Fixture value |
 |---|---|
 | `estimated_hours_saved` | `3.5` |
 | `assumed_loaded_rate` | `150.0` |
 | `value_base` = 3.5 × 150 | `525.00` |
-| `value_low` = 525 × 0.85 | `446.25` ← ships as `--outcome-value` |
+| `value_low` = 525 × 0.85 | `446.25` (`--outcome-value`) |
 | `value_high` = 525 × 1.15 | `603.75` |
 | `supplied_costs.human_review` | `25.00` |
 | `net_value` = 525 − 25 | `500.00` |
@@ -406,38 +416,33 @@ the reported net is 446.25 − 25 = 421.25, not 500.00.
 Costs come only from configuration. The function that resolves them does not accept the
 evaluator response as a parameter, so a model cannot supply a cost figure.
 
-| Category | |
+| Category | What to include |
 |---|---|
 | `human_review` | Review of the agent's output by a person |
 | `rework_or_error` | Cost of fixing what the agent got wrong |
 | `handoff` | Cost incurred after acceptance to put the output into the operating workflow or system of record |
-| `training_or_change` | Change-management and enablement cost |
+| `training_or_change` | Training staff to use the tool or follow a revised procedure |
 
-`handoff` is a per-job operational cost. It does not mean the cost of connecting
-Revenium, building an API or setting up the agent. Count the work that begins after the output
-is accepted and is required to make it usable in the real process: entering it into a system
-of record, attaching evidence, updating required fields, routing it to another queue or
-performing a controlled handoff. Keep the acceptance decision under `human_review`, corrections
-under `rework_or_error` and training under `training_or_change`.
+Count `handoff` after someone accepts the output. For example, an analyst may still
+need to enter the approved narrative in a case record, attach evidence and route the
+case. Reviewing the narrative counts as `human_review`. Fixing it counts as
+`rework_or_error`. Leave the one-time cost of building the connector out of `handoff`.
 
 Costs have no default across job types. If you omit a job type or the entire `costs`
 object, all four categories are unknown for that type.
 
 ### Supplied zero is not the same as unknown
 
-| Configured as | Lands in | Participates in the subtraction? |
+| Input | Record fields | Subtract it? |
 |---|---|---|
-| A non-negative number | `supplied_costs` + `cost_coverage.included` | yes |
+| A positive number | `supplied_costs` + `cost_coverage.included` | yes |
 | Exactly `0` | `supplied_costs` + `included` + `cost_coverage.known_zero` | yes, as a known zero |
 | Absent | `cost_coverage.unknown` only | no |
 | Malformed: non-numeric, boolean, negative | `cost_coverage.unknown` only | no |
 
-A supplied `0` means "we reviewed this and it cost nothing." An absent category is unknown.
-A malformed value fails closed to unknown, never to zero, so it cannot silently change the
-subtraction.
-
-An unrecognised key inside a job type's cost object is ignored entirely: absent from
-`supplied_costs`, from every coverage list and from the subtraction.
+A supplied `0` means "we reviewed this and it cost nothing." Omit a category if you don't know
+its cost. Invalid amounts also count as unknown.
+The classifier ignores unrecognized keys entirely.
 
 ### The coverage list
 
@@ -463,8 +468,8 @@ the reported amount and nonzero supplied costs.
 
 ## 9. The six economic mechanisms
 
-Each assessment names an `economic_mechanism` describing the claimed source of value.
-The six mechanisms have no ranking.
+The `economic_mechanism` describes where you expect value to come from. An assessment
+can record `unknown` if the evaluator didn't supply a valid mechanism.
 
 | Mechanism | Who may assert it |
 |---|---|
@@ -485,15 +490,11 @@ correct-assessment.sh --job-id <id> --mechanism incremental_revenue \
   --reason "confirmed booking, folio 12345"
 ```
 
-`--value` is required only when `--mechanism` is absent. A mechanism-only
-correction is legal: mechanism and value are separate claims and "this job
-avoided a risk" is meaningful before anyone prices it. On that path the value
-family is absent from the correction, not null or zero, while
-`prior_value_*` in the sidecar record (and `prior` on the wire) still records what stood
-before.
-
-A declared mechanism does not move `evidence_class`. The mechanism says what kind of value
-is claimed; the label says what evidence supports it. Neither implies the other.
+You can record "this job
+avoided a risk" before anyone prices it. Supply `--mechanism` without `--value` for
+that correction. The new record omits the amount. The sidecar's `prior_value_*` fields
+and the payload's `prior` group retain the previous figures when available.
+Declaring a mechanism doesn't change `evidence_class`.
 
 ### Attribution
 
@@ -517,7 +518,7 @@ The command records `102`. It never receives the gross figure or calculates the 
 Sales channels, loyalty programs, pricing engines and marketing systems may already
 claim the same revenue.
 
-`--attribution-fraction` requires `--value` and `--attribution-basis` requires a fraction.
+Supply `--attribution-fraction` and `--attribution-basis` together with `--value`.
 The reporter sends the attribution fields together. If truncation removes the value,
 it removes attribution too. You can file the mechanism alone and add attribution once
 you have a value.
@@ -531,19 +532,10 @@ With a fraction, the skill multiplies the gross amount by that fraction and reco
 the product as `estimated_value`. The gross amount stays out of assessment records,
 `meter` arguments, `--metadata` and logs.
 
-This revises `51-CONTEXT.md` D-05's "recorded, never computed" rule only for the configured
-path. The protection against cross-system double counting remains: the registrant reads,
-multiplies and discards the gross figure without persisting, returning or logging it.
-
-The skill recalculates the product on each call, so a change to the fraction takes effect
-without a separate edit to a precomputed amount.
-
-A configured fraction remains an operator assertion, not evidence. It does not change
-`evidence_class`, promote the record toward a study-backed label or establish the agent's
-share of an outcome at results-chain link 6. See
-[claim distinctions](claim-distinctions-and-evidence-boundaries.md). Fractions should not be
-averaged or aggregated across jobs because each rests on its own stated basis rather than a
-common measurement.
+The "recorded, never computed" rule in `51-CONTEXT.md` D-05 still applies to the CLI.
+The card recalculates the share on each call. Neither path changes `evidence_class` or
+establishes how much revenue the agent generated. Don't average fractions across jobs
+with different allocation policies. See [claim distinctions](claim-distinctions-and-evidence-boundaries.md).
 
 `correct-assessment.sh --mechanism` accepts any of the six mechanisms. A valuation
 implementation can also declare an operator-only mechanism at registration. For example,
@@ -580,23 +572,26 @@ observations.
 
 ## 11. Reportability: computed vs. reportable
 
-`experimentalReportEstimates` controls reporting independently of `enabled`. The classifier
-records its decision in `reportability_status`. The reporter checks that field and the
-evidence class before sending a value.
+The classifier records `reportability_status` when it writes the assessment. With the
+default `config_opt_in` implementation and `reportToRevenium` consent, the reporter
+handles the two states as follows:
 
-| `reportability_status` | When | `--outcome-value` / `--outcome-currency` | Value family in `--metadata` | Provenance in `--metadata` | Outcome reported at all? |
-|---|---|---|---|---|---|
-| `reportable` | `experimentalReportEstimates` is literally `true`, the assessment did not abstain and its evidence class is reportable | yes | yes | yes | yes |
-| `candidate` | anything else, including every abstained assessment | no | stripped | yes | yes |
+| `reportability_status` | When | What the reporter can send |
+|---|---|---|
+| `reportable` | `experimentalReportEstimates` is `true`, the assessment has a value and its class qualifies | Outcome, provenance, `--outcome-value`, `--outcome-currency` and value metadata |
+| `candidate` | Any other case, including abstention | Outcome, provenance and supplied costs without the amount or its assumptions |
+
+For `MODEL_ESTIMATED`, the outcome and timeline reporters check both reporting
+switches again at delivery. Turning either off withholds pending model estimates.
+Turning them on later doesn't promote a `candidate`. Revoking `estimateJobValue`
+stops new evaluations. To stop automatic delivery of existing records, revoke
+`reportToRevenium`. None of these changes retracts a previous report.
 
 The evidence-class gate (Phase 53, ROI-01) admits `ACTIVITY_MEASURED`, `OUTPUT_OBSERVED`,
-`OUTCOME_OBSERVED`, `CUSTOMER_CONFIGURED` and `CUSTOMER_CONFIRMED`. Every estimate from the
-`llm` and `stub` evaluators is `MODEL_ESTIMATED`, which the gate withholds unless
-`reportModelEstimates` is also literally `true`. That key exists for installs with no
-customer-supplied rates, revenue cards or confirmations, where the model's estimate is the
-only value. `revenium jobs roi` shows no evidence class, so a reported estimate appears there
-with the same weight as a measurement; `--metadata` still carries
-`basis.evidence: MODEL_ESTIMATED`.
+`OUTCOME_OBSERVED`, `CUSTOMER_CONFIGURED` and `CUSTOMER_CONFIRMED`. With the default boundaries, `llm` and
+`stub` produce `MODEL_ESTIMATED`. Reporting that class requires `reportModelEstimates`
+and `experimentalReportEstimates` to be literally `true`. Look for `basis.evidence: MODEL_ESTIMATED`
+in outcome history. `revenium jobs roi` doesn't identify the source of the value.
 
 Abstention takes precedence over any registered evidence implementation. A confirmation
 workflow can't make a missing value reportable.
@@ -606,8 +601,8 @@ the estimate. Before forwarding a candidate, the reporter removes `value_low`, `
 `value_high`, `bounds_source`, `currency`, `estimated_value`, `net_value` and `assumptions`.
 The payload has no `value` group, `basis.role`, `basis.hours_saved` or `basis.hourly_rate`.
 
-`supplied_costs` and `cost_coverage` come from the operator and can still travel with a
-candidate. Explicit operator corrections bypass the estimate switches.
+The manual correction command sends an update directly. The automatic reporting
+switches don't control that command.
 
 ## 12. The records on disk
 
@@ -639,10 +634,10 @@ the marker is byte-identical to a pre-feature marker.
 
 | Field | Constraint |
 |---|---|
-| `estimated_value` | Derived as `hours × rate`, 2 dp. A supplied value is discarded. |
+| `estimated_value` | Defaults to `hours × rate`, rounded to two decimals. A registered valuation can replace that amount. |
 | `currency` | ISO 4217, from the supported set, must equal the configured currency. |
-| `basis` | Clamped to 200 chars. |
-| `assumptions.inferred_role` | Clamped to 60 chars. With no `rateCard`, normalized and matched to a spelling in the learned role card, which also shows the model each role's typical rate as a prompt anchor (never a priced card; see `config-schema.md`). |
+| `basis` | Up to 200 serialized bytes. |
+| `assumptions.inferred_role` | Up to 60 serialized bytes. Without a `rateCard`, the classifier can reuse role names and suggest typical rates from earlier estimates. Those rates don't set the price. |
 | `assumptions.estimated_hours_saved` | Finite, `0 < h ≤ maxHoursSaved`. |
 | `assumptions.assumed_loaded_rate` | Finite, `0 < r ≤ maxLoadedRate`. |
 | `confidence` | `[0, 1]`. |
@@ -665,24 +660,20 @@ Readers scan the full file and skip lines longer than 8192 bytes. Writers refuse
 |---|---|---|
 | Identity | `kind`, `ts`, `assessment_id`, `sequence`, `agentic_job_id`, `assessment_schema_version` | yes |
 | Job | `job_type`, `taxonomy_version`, `job_started_at`, `job_ended_at` | yes |
-| State quartet | `execution_status`, `output_status`, `acceptance_status`, `adoption_status` | yes; the last three read `unknown` because the current evaluator has no mechanism to assess them |
+| Status | `execution_status`, `output_status`, `acceptance_status`, `adoption_status` | yes; the default evaluator leaves the last three `unknown` |
 | Narrative | `candidate_downstream_outcome`, `counterfactual_assumption`, `basis` | yes (clamped to 500 bytes each) |
 | Mechanism | `economic_mechanism`, `double_counting_group` | yes |
 | Costs | `supplied_costs`, `cost_coverage` | yes; operator input, kept on every path |
-| Observation window | `observation_window_start`, `observation_window_end` | yes; defaults to the arc boundaries, a stated decision rather than an inferred fact |
-| Evidence | `evidence_references` (declared empty), `evidence_class`, `study_id`, `study_version` | yes |
+| Observation window | `observation_window_start`, `observation_window_end` | yes; defaults to the arc start and end, not a period of observed use |
+| Evidence | `evidence_references` (declared empty), `evidence_class`, `evidence_class_authority`, `study_id`, `study_version` | yes |
 | Provenance | `evaluator`, `evaluator_version`, `model`, `inference_provider`, `inference_address_class`, `prompt_version`, `policy_version` | yes |
-| Trust | `confidence`, `abstention_reason`, `reportability_status` | yes; `confidence` reads `0.0`, documenting the absence of trust rather than omitting the field |
+| Trust | `confidence`, `abstention_reason`, `reportability_status` | yes; `confidence` defaults to `0.0` on abstention |
 | Value family | `value_low`, `value_base`, `value_high`, `bounds_source`, `currency`, `estimated_value`, `assumptions`, `net_value` | no; absent, not null |
 
-`evaluator` and `evaluator_version` identify the evaluator implementation, not the deciding
-model. The evaluator issues an unpinned call and the
-host routes it, so a provider failover can change the deciding model without changing either
-field. `model` closes that gap: it is read directly from the LLM response and clamped to 64
-bytes (deliberately not `evaluator_version`'s 16, so a dated snapshot identifier such as
-`claude-sonnet-4-5-20250929` survives verbatim). It falls open to `unknown` when the
-response carries none, when no model call was made or when anything on the extraction path
-fails.
+`evaluator` and `evaluator_version` identify the implementation. The host can route
+successive calls to different models. The classifier takes `model` from the response
+when available and keeps up to 64 serialized bytes, enough for a dated identifier such as
+`claude-sonnet-4-5-20250929`. Without a usable identifier it records `unknown`.
 
 ### double_counting_group
 
@@ -699,12 +690,11 @@ infer jobs. A model can't assign a fraction of the outcome to itself.
 | Line | Written by | Meaning |
 |---|---|---|
 | `JOB:<id>:created:<ts>` | reporter, on 2xx or 409 | The job exists at Revenium |
-| `JOB:<id>:outcome:<ts>:<status>` | reporter, on 2xx or 409 | The outcome has been reported, once, immutably |
-| `JOB:<id>:correction:<seq>:<ts>` | `correct-assessment.sh` | A correction was filed |
+| `JOB:<id>:outcome:<ts>:<status>` | reporter, on 2xx or 409 | The reporter treats the initial outcome as complete |
+| `JOB:<id>:correction:<seq>:<ts>` | `correct-assessment.sh` | The script saved a local revision. This line doesn't confirm delivery. |
 
-The outcome stage refuses to fire until it sees the matching `created` line. A correction
-line is neither a create nor an outcome, so it never unblocks or re-triggers the per-tick
-path.
+The reporter waits for `created` before sending the outcome. A correction line neither
+satisfies that check nor triggers another outcome report.
 
 ### The outcome-metrics ledger: `revenium-outcome-metrics.ledger`
 
@@ -736,10 +726,10 @@ revenium jobs outcome <job-id>
   [--metadata '<json>']
 ```
 
-`--result` is the execution result; `--outcome-type` is the separate business outcome. A
-`SUCCESS` arc maps to `CONVERTED` and a `FAILED` or `CANCELLED` arc to `UNSUCCESSFUL`, so
-Revenium never leaves a job's outcome type at its `PENDING` default. The value flags below
-stay `SUCCESS`-only.
+The reporter sets `--outcome-type` from `--result` rather than leaving it `PENDING`. It maps `SUCCESS` to `CONVERTED`
+and `FAILED` or `CANCELLED` to `UNSUCCESSFUL`. For a bug fix, `CONVERTED` can mean the
+regression test passed. It doesn't mean anyone deployed the fix. Only `SUCCESS` qualifies
+for value flags.
 
 The classifier uses `CANCELLED` when it can't determine how an arc ended. A guardrail
 halt also cancels work. The reporter treats the cancellation as undetermined when the job
@@ -748,8 +738,8 @@ ID lacks the `guardrail-halt-` prefix and the job type isn't `interrupted`. It a
 fixed text explaining that the job lacked checkable evidence of success or failure,
 defaulted to `CANCELLED` and had no recorded halt.
 
-A halt cancellation sends only source metadata. The halt hook writes a marker only on
-an attempted tool call during a halt. Without that attempt, the reporter can't see the
+A halt cancellation omits the undetermined reason and `outcome_basis`. The halt hook
+writes a marker only on an attempted tool call during a halt. Without that attempt, the reporter can't see the
 halt and reports the cancellation as undetermined.
 
 The reporter puts the reason in `outcomeMetadata`. The API calls for `outcomeReason`
@@ -773,7 +763,7 @@ The existing `jobs outcome --metadata` flag carries one JSON object in the
 of about thirty prefixed keys. The sidecar described in section 12 keeps its own v1 field
 names; only the wire changed, and `hermes-report.sh` is the one place that renames them.
 
-| Group | Keys | Dropped under pressure? |
+| Group | Keys | Removal order if oversized |
 |---|---|---|
 | Base metering | `schema_version`, `source`, `failure_reason`, `outcome_basis`, `corrected`, `metadata_truncated` | never |
 | Value family | `value`, `value.attribution`, `basis.role`, `basis.hours_saved`, `basis.hourly_rate`, `costs` | first |
@@ -788,42 +778,37 @@ most 4096 bytes.
 |---|---|---|
 | `schema_version` | `2`, whenever assessment content is present | constant |
 | `status` | `reportable` or `candidate` | `reportability_status` |
-| `session` | the id of the session whose transcript produced several jobs | `double_counting_group` |
+| `session` | the session ID shared by jobs from the same transcript | `double_counting_group` |
 | `corrected`, `correction_sequence` | an operator correction and its sequence | `kind`, `sequence` |
 | `value.reported` | the exact `--outcome-value` sent; absent when the flag was not sent | the flag |
 | `value.low`, `.base`, `.high`, `.currency` | the range and its currency | `value_low`, `value_base`, `value_high`, `currency` |
-| `value.net` | `value.reported` less every supplied cost; only when a value was reported and at least one non-zero cost was subtracted | computed by the reporter (the sidecar's `net_value` is base-derived and not forwarded) |
+| `value.net` | `value.reported` less every supplied cost; only when a value was reported and at least one non-zero cost was subtracted | the reporter subtracts costs from `value.reported` instead of copying `net_value` |
 | `value.attribution` | `fraction` and `basis`, validated together | `attribution_fraction`, `attribution_basis` |
 | `basis.evidence`, `.mechanism` | the evidence class, the economic mechanism | `evidence_class`, `economic_mechanism` |
 | `basis.role`, `.hours_saved`, `.hourly_rate` | the model's assumptions | `assumptions` |
 | `basis.confidence`, `basis.study` | confidence; study `id` and `version`, both or neither | `confidence`, `study_id`, `study_version` |
-| `costs.subtracted`, `.not_counted`, `.known_zero`, `.ai_cost` | supplied costs; categories never configured; categories configured as zero; the literal `metered_separately` | `supplied_costs`, `cost_coverage` |
+| `costs.subtracted`, `.not_counted`, `.known_zero`, `.ai_cost` | supplied costs; unknown or invalid categories; categories configured as zero; the literal `metered_separately` | `supplied_costs`, `cost_coverage` |
 | `estimator.name`, `.model`, `.provider`, `.endpoint` | who produced the estimate and where it ran | `evaluator`, `model`, `inference_provider`, `inference_address_class` |
 | `estimator.versions` | `prompt`, `taxonomy`, `policy`, `evaluator` | the four version fields |
 
-`basis.evidence` identifies the evidence class: `CUSTOMER_CONFIGURED` for an operator-configured
-valuation boundary, `MODEL_ESTIMATED` for the model's own estimate. `basis.hours_saved` and
-`basis.hourly_rate` are always the model's assumptions, even when an operator rate card
-replaced the hours times rate product.
+`basis.evidence` identifies the class that won precedence. With the default evaluator,
+`basis.hours_saved` and `basis.hourly_rate` describe the model's assumptions even when
+a rate card supplies a different price.
 
-`assessment_schema_version` is replaced by `schema_version`.
-`bounds_source` and `evidence_class_authority` stay in the sidecar. `cost_coverage.included`
-is not sent, because it always equals the keys of `costs.subtracted`. The sidecar's own
-`basis` sentence (the evaluator's prose), `candidate_downstream_outcome` and
-`counterfactual_assumption` never ship; the wire `basis` group is a different object, built
-only from the scalars above. A blob with no assessment record (a `FAILED` arc's `source` and
-`failure_reason`, say) carries no `schema_version` and is unchanged from v1. Jobs reported
-before this change keep their v1 blob in Revenium; a `MODEL_ESTIMATED_DEMO` label there is
-the old name of `MODEL_ESTIMATED`.
+The reporter sends `schema_version` instead of `assessment_schema_version`. It omits
+empty groups, missing fields and `cost_coverage.included`, which duplicates the keys of
+`costs.subtracted`. The sidecar retains `bounds_source`, `evidence_class_authority`,
+`candidate_downstream_outcome`, `counterfactual_assumption` and the evaluator's `basis`
+sentence. The payload's `basis` object can still include a model-generated role.
 
-The reporter omits missing fields and empty groups.
+Metadata without assessment content has no `schema_version`. Older reports keep their
+v1 keys. `MODEL_ESTIMATED_DEMO` was the earlier name for `MODEL_ESTIMATED`.
 
-The earlier payload below illustrates key order. Its `net` of 500.0 came from the local
-base. The current reporter sends **421.25** for `value.net` (446.25 less 25.00).
+In this example the reported net is 446.25 less 25.00, or 421.25. The local net is 500.00.
 
 ```json
 {"schema_version":2,"source":"test","status":"reportable","session":"g38-sid-002",
- "value":{"reported":446.25,"low":446.25,"base":525.0,"high":603.75,"currency":"USD","net":500.0},
+ "value":{"reported":446.25,"low":446.25,"base":525.0,"high":603.75,"currency":"USD","net":421.25},
  "basis":{"evidence":"CUSTOMER_CONFIGURED","mechanism":"labor_substitution",
           "role":"senior software engineer","hours_saved":3.5,"hourly_rate":150.0,"confidence":0.8},
  "costs":{"subtracted":{"human_review":25.0},
@@ -850,11 +835,11 @@ The byte limit only controls what fits. The classifier decides reportability ear
 
 ### The reporter's own read-side defences
 
-Between the sidecar and the wire, the reporter re-checks everything it is about to send:
+The reporter validates the sidecar again before sending the outcome.
 
 | Check | On failure |
 |---|---|
-| `assessment_schema_version` in the recognised set | Emit nothing for the value scalars and nothing for the assessment portion of `--metadata` |
+| `assessment_schema_version` in the recognised set | Omit both value flags and all assessment metadata |
 | `reportability_status` equals `reportable` (or the record is a correction) | Strip the value family |
 | `reportability_status` is one of the two known literals | Omit the key |
 | `value_low` parses as a float and currency is supported | Drop both flags together |
@@ -880,10 +865,11 @@ Every entry uses the platform provenance value `DERIVED`. That value describes h
 metric entry was produced; it does not replace or promote the assessment's
 `evidence_class`. A `MODEL_ESTIMATED` assessment remains a model estimate.
 
-The stage processes only original records with `kind: "job_assessment"` and
-`reportability_status: "reportable"`. It does not read `candidate` assessments or operator
-`correction` records. Missing, non-numeric or out-of-range values reject the whole job for
-that tick before any new append. Already-ledgered entries are omitted from a retry; an
+For each job, the stage selects the latest record with `kind: "job_assessment"`
+and `reportability_status: "reportable"`. It ignores `candidate`
+and `correction` records. If the current settings withhold that model estimate, the stage
+skips the job rather than using an older estimate. Missing, non-numeric or
+out-of-range values rule out the entire job for that tick. Already-ledgered entries are omitted from a retry; an
 invalid entry is never silently dropped while its siblings are appended.
 
 #### Job-type economics contract
@@ -908,8 +894,8 @@ before building any work:
   a declared field.
 - The stage never passes `--yes` to `jobs types economics set`. A prompt for `--yes` means the
   replacement would remove part of an operator-managed contract, so cron leaves it alone.
-- An unreadable, throttled, missing or incompatible contract skips that job type for the
-  tick. The stage does not append against a guessed contract.
+- If the stage can't read or create a compatible contract, it skips that job type for
+  the tick. The stage does not append against a guessed contract.
 
 #### Append safety and controls
 
@@ -939,7 +925,8 @@ bash ~/.hermes/skills/revenium/scripts/outcome-metrics-report.sh --dry-run
 
 ## 14. Corrections
 
-Run `correct-assessment.sh` to append a correction without rewriting the original.
+Run `correct-assessment.sh` to append a revision. The script sends `--reason` and any
+attribution basis to Revenium. Keep sensitive details out of both.
 The example changes a value. For a mechanism alone, use `--mechanism` instead of
 `--value` and `--currency` (see section 9).
 
@@ -968,11 +955,13 @@ Only an operator runs the script. Neither `cron.sh` nor `install-cron.sh` invoke
 ### What it does, in order
 
 1. Takes an exclusive lock on the job's sidecar file and reads it to the end to find the
-   current effective record and count prior corrections.
-2. Refuses if there is no sidecar record for that job or if it was pruned. The script cannot create a missing assessment.
+   current record and count nonempty lines.
+2. Stops if the job has no sidecar record. The script can't recreate a pruned assessment.
 3. Appends a `kind: "correction"` line. The original stays byte-unchanged.
 4. Appends `JOB:<id>:correction:<seq>:<ts>` to the jobs ledger.
-5. Ships the revision through `revenium jobs outcome-update`.
+5. Attempts delivery through `revenium jobs outcome-update`. If the CLI supports
+   `--expected-entity-version`, the script reads `entityVersion` with `jobs get`. It
+   sends the update without a version if the read fails or returns no usable version.
 
 ### The correction record
 
@@ -985,22 +974,17 @@ Only an operator runs the script. Neither `cron.sh` nor `install-cron.sh` invoke
  "reason":"<audit text>"}
 ```
 
-`sequence` starts at `1` for the first correction against a given job and orders it against
-later ones. The prior-value fields make the append a complete history, not just a new number
-replacing an old one.
+`sequence` counts nonempty lines already in the file. With one original assessment,
+the first correction gets `1`. Multiple assessments can make that number higher.
 
 ### What ships
 
 `revenium jobs outcome-update <id> --reason … --outcome-value … --outcome-currency …
 --metadata … --quiet`.
 
-Here, `--outcome-value` is the corrected `--value`, the base, rather than the low bound. An
-operator explicitly authorizes the corrected number, so there is no model estimate to
-understate. If neither bound flag was given, base and low are the same figure.
-
-The `--metadata` payload is `schema_version` 2, the same vocabulary the `jobs outcome`
-envelope above uses, so one reader decodes both verbs. It is compact JSON in a fixed key
-order, with absent members omitted:
+The update sends the corrected `--value` as `--outcome-value` even if you supplied a
+different low bound. This `schema_version` 2 example also includes attribution and a
+mechanism:
 
 ```json
 {"schema_version":2,"corrected":true,"correction_sequence":1,
@@ -1029,17 +1013,17 @@ moved. Corrections filed before the change keep the v1 flat keys (`assessment_sc
 
 ### Failure posture — deliberately loud
 
-Unlike cron, the correction command returns an error you can act on. Check the local
-record before retrying.
+A local revision can survive a failed remote update.
 
 | Situation | Result |
 |---|---|
 | CLI lacks `jobs outcome-update` | Local correction saved, ledger line written, then exit 1 with an upgrade message |
 | `revenium config show` fails while resolving the team id | Local correction saved, ledger line written, exit 1 |
 | `jobs outcome-update` returns non-zero | Local record and ledger line intact, exit 1; no automatic retry |
+| HTTP 409 on update | Check the remote outcome for a conflicting change before retrying. The local revision remains. |
 | Sidecar unlinked mid-write by a concurrent prune | Refused before anything is written or shipped |
 
-> Check the end of the job's sidecar before retrying. In the first three cases above,
+> Check the end of the job's sidecar before retrying. After a delivery failure,
 > the script has already saved the correction and ledger entry. It recalculates `sequence`
 > from the current line count on each run. Retrying appends another revision and another
 > `JOB:<id>:correction:` line before attempting delivery, even on an unsupported CLI.
@@ -1068,7 +1052,7 @@ the derived class plus the resolved provider name.
 | An RFC1918, link-local or otherwise private IP | `private` |
 | Any other IP | `public` |
 | A symbolic hostname | `public` |
-| Unparseable garbage | `public` |
+| Malformed address | `public` |
 
 The classifier doesn't resolve DNS. A lookup would block the asyncio event loop and
 wouldn't prove which address handled the request. It classifies unverified hostnames
@@ -1084,22 +1068,22 @@ identify the implementation.
 ### The six-word log taxonomy spans two destinations
 
 `diagnose.sh` identifies six log messages. No single file or command shows all six.
-The classifier can also log three other evaluation messages listed below.
+Other classifier messages can explain a rejection or retry.
 
-| Word | Written by | Lands in | Exact line |
+| Label | Source | Log | Message or prefix |
 |---|---|---|---|
-| `evaluated` | classifier, in-process | wherever Hermes' logging goes | `revenium-classifier: outcome evaluated job=%s value=%s %s` |
-| `abstained` | classifier, in-process | ditto | `revenium-classifier: outcome evaluation abstained for job=%s` |
-| `invalid` | classifier, in-process | ditto | `revenium-classifier: outcome evaluation invalid for job=%s` |
-| `timed-out` | classifier, in-process | ditto | `revenium-classifier: outcome evaluation timed-out for job=%s` |
+| `evaluated` | classifier, in-process | Hermes log | `revenium-classifier: outcome evaluated job=%s value=%s %s` |
+| `abstained` | classifier, in-process | Hermes log | `revenium-classifier: outcome evaluation abstained for job=%s` |
+| `invalid` | classifier, in-process | Hermes log | `revenium-classifier: outcome evaluation invalid for job=%s` |
+| `timed-out` | classifier, in-process | Hermes log | `revenium-classifier: outcome evaluation timed-out for job=%s` |
 | `deferred` | cron | `revenium-metering.log` | `outcome deferred: id=` (aged form: `wedged job (no create confirmed after`) |
 | `reported` | cron | `revenium-metering.log` | `Outcome reported: agentic_job_id=` |
 
 The first four are on the Python logger `revenium_classifier` inside the Hermes process.
 They do not appear in `revenium-metering.log`.
 
-Three other in-process lines sit outside the named six. Each carries an `abstention_reason`
-on the record:
+If the classifier logs `outcome evaluation omitted confidence`, check the next result
+for that job. A retry can succeed. For other failures, match the message to the record:
 
 | Line | Matching `abstention_reason` |
 |---|---|
@@ -1125,12 +1109,11 @@ and writes nothing. Per profile it prints:
 <profile>        enabled=true   evaluator=llm    deferred=0        wedged=0        reported=12
 ```
 
-`enabled` mirrors the runtime's own literal-boolean check exactly, so a config saying
-`"enabled": "true"` reports `false` here because it is off. A non-string `evaluator`
-renders as `INVALID(not-a-string)` rather than silently coercing to `llm`, because the
-runtime does not fall back either: it skips.
-
-Section 9 tells you where to find the other four messages without displaying them.
+`enabled=true` confirms only the literal boolean in `config.json`. It doesn't show
+whether the profile grants `classifyTasks` or `estimateJobValue`. For example,
+`"enabled": "true"` displays as `false`. A truthy non-string evaluator displays as
+`INVALID(not-a-string)` and the classifier skips it. A missing or empty name defaults
+to `llm`.
 
 ### The metered-cost reconciliation
 
@@ -1140,7 +1123,7 @@ tick into three buckets and emits one reconciliation line per tick into
 
 | Bucket | Meaning |
 |---|---|
-| `classified` | Metered cost split across real markers carrying an attribution or carried forward from a classified session's latest one |
+| `classified` | Cost assigned to task markers or to the session's last known classification |
 | `unclassified` | Metered cost on a session with no marker at all |
 | `unallocated` | Metered cost observed but not attributed this tick |
 
@@ -1160,9 +1143,8 @@ guard, a zero delta, empty split rows), so expect `0.000000` on a healthy tick.
 | `markers/` | `REVENIUM_MARKER_RETENTION_DAYS` | 30 days | The owning session's ledger timestamp, falling back to mtime |
 | `job-assessments/` dir | `REVENIUM_JOB_ASSESSMENTS_DIR` | `${STATE_DIR}/job-assessments` | N/A |
 
-The 90-day window is deliberately well above the marker window: assessments are the audit
-record a correction is filed against and corrections arrive on a human timescale, not a
-session one.
+Keep assessments long enough for operators to review and correct them. The correction
+command needs the original sidecar even after you prune the session markers.
 
 `prune-markers.sh` is manual and never wired into cron. Its two retention windows are
 preflighted independently, so an invalid assessment window refuses only the assessment pass
@@ -1170,17 +1152,19 @@ and leaves marker pruning working. Run it with `--dry-run` first. The assessment
 the same lock `correct-assessment.sh` does, so a cooperating prune can never unlink a file
 mid-correction.
 
-Pruning an assessment before its outcome ships permanently orphans the value: the
-reporter re-reads the sidecar at outcome time and reports status-only when it finds nothing.
+If you prune the sidecar before the reporter reads it, the outcome goes to Revenium
+without the estimate. The reporter won't recover the value from the marker.
 
 ## 17. Troubleshooting
 
 | Symptom | Likely cause | Check |
 |---|---|---|
 | `diagnose.sh` shows `enabled=false` after you edited the config | You edited a different profile's `config.json` or wrote `"true"` / `1` instead of a literal `true` | `python3 -c 'import json;print(json.load(open("<profile>/state/revenium/config.json"))["llmOutcomeEvaluation"])'` |
-| Jobs appear without values | Every arc is `CANCELLED`, not `SUCCESS`; success requires self-verification. A `CANCELLED` verdict is re-judged on later turns and at session end (`on_session_end`, `on_session_finalize`), so an arc whose work finished after the first verdict should gain a `SUCCESS` marker for the same job id; one already reported as `CANCELLED` stays that way | Grep markers for `"status":"SUCCESS"`; the job id appears twice in the marker file when a re-judge moved it. `grep 'job re-judge' agent.log` shows each re-judge and its verdicts (`verdicts: none` plus a warning means the model's answer held no usable verdict), and `folded N inferred arcs (statuses ...)` shows what the model said per arc |
+| `enabled=true` but no assessments | The profile may lack `classifyTasks` or `estimateJobValue` | Check `hermes revenium status` or `consent.sh status` for that profile. |
+| Local jobs never reach Revenium | Reporting consent, credentials or the scheduler may be missing | Check `reportToRevenium`, credentials and the last reporting run. |
+| Jobs appear without values | A `CANCELLED` job can lack evidence of success. The classifier checks again on later turns and at session end (`on_session_end`, `on_session_finalize`). It can't revise an outcome already reported. | Look for `"status":"SUCCESS"` under the same job ID. `grep 'job re-judge' agent.log` shows each verdict. `verdicts: none` with a warning means no usable answer. `folded N inferred arcs (statuses ...)` lists the original statuses. |
 | `evaluator=INVALID(not-a-string)` | `evaluator` is set to a non-string | Fix the config; the runtime skips rather than falling back |
-| Outcome reports with no value flags | `reportability_status: "candidate"`; `experimentalReportEstimates` is not literally `true` | Read the sidecar's `reportability_status` |
+| Outcome reports with no value flags | The record has `reportability_status: "candidate"` or the current switches withhold model estimates | Check `reportability_status`, `experimentalReportEstimates` and `reportModelEstimates` |
 | Outcome reports with no value flags and the sidecar has none either | The evaluator abstained | Read the record's `abstention_reason` ([§6](#6-validation-and-abstention)) |
 | A record has a mechanism but no value at all | `newly_enabled_work`, which is not priced by design | `abstention_reason: "mechanism_abstains_from_value"` |
 | Nothing at all in the sidecar directory | No plugin, a stale plugin or a non-root session | `plugin-status.sh`; compare the installed plugin's sha256 with the skill tree's |
@@ -1190,7 +1174,7 @@ reporter re-reads the sidecar at outcome time and reports status-only when it fi
 | Value flags dropped although the record looks valid | Currency not in the supported set, `value_low` non-numeric or `evidence_class` outside the nine; all drop both flags | Read the sidecar line directly |
 | A correction saved locally but exit code 1 | The installed CLI has no `jobs outcome-update` | Check `revenium jobs outcome-update --help` and upgrade. Review the local revision before retrying (section 14). |
 | `revenium jobs roi <id>` shows a value with no provenance | The ROI command omits provenance. See [§2](#2-what-the-number-is-and-is-not) | `revenium jobs outcome-history <id>` |
-| ROI reads null on a real job | The job's metered cost was genuinely `$0.00` (a free-tier model) | ROI is undefined when cost is zero |
+| ROI reads null on a real job | The job may have zero metered cost, as on a free tier | ROI is undefined when cost is zero |
 
 ## 18. Limits
 
@@ -1228,7 +1212,7 @@ If this guide conflicts with a source below, use that source.
 | The sidecar record and its env vars | [`references/config-schema.md`](../skills/revenium/references/config-schema.md) |
 | Operator-facing configuration | [Configuration](configuration.md) |
 | The `--metadata` envelope key inventory | [How it works](how-it-works.md) |
-| Output vs. outcome vs. valuation vs. impact vs. ROI; allowed and prohibited vocabulary | [Claim distinctions](claim-distinctions-and-evidence-boundaries.md) |
+| Which claims the evidence supports | [Claim distinctions](claim-distinctions-and-evidence-boundaries.md) |
 | What makes a job arc and the `SUCCESS` bar | [`references/job-declaration.md`](../skills/revenium/references/job-declaration.md) |
 | The exact wire shapes | `tests/fixtures/compat/*.golden.json` |
 | The prohibited claim phrases | `tests/test_repository.py::test_no_prohibited_claim_language_left` |

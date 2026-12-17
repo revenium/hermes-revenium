@@ -2,9 +2,7 @@
 
 [← Documentation index](README.md)
 
-Copy the new files to the host and rerun `install.sh`. Refreshing `~/.hermes/skills/`
-alone leaves the old classifier in `~/.hermes/plugins/`. The installer updates that copy
-without duplicating budget rules or cron entries.
+To upgrade a skill install, copy the new files to the host and rerun `install.sh`. Updating `~/.hermes/skills/` alone leaves the old classifier in `~/.hermes/plugins/`. The installer updates that copy and skips rule setup if `ruleIds` is nonempty.
 
 If an autonomous agent is close to its budget limit, check the auxiliary metering
 settings below before upgrading. The first tick can report accumulated usage.
@@ -16,25 +14,27 @@ settings below before upgrading. The first tick can report accumulated usage.
 
 ## Consent on the first upgrade
 
-Earlier releases reported usage as soon as they were installed. This release reports, classifies, records and enforces only what `state/revenium/consent.json` allows, and treats a missing file as no to everything. The installer won't infer your answers from the fact that the skill is already installed, so the first upgrade asks six questions per profile before it changes anything. [Privacy and consent](privacy.md) explains each one.
+On the first upgrade from a version without consent settings, the installer asks six questions per profile. It keeps existing answers. The scripts treat missing permissions in `state/revenium/consent.json` as denied. [Privacy and consent](privacy.md) explains each one.
 
-An unattended upgrade needs the answers as flags. To keep today's behaviour and stop sending who prompted Hermes:
+For an unattended upgrade, supply any missing answers. This example grants every permission except subscriber attribution and job value estimation:
 
 ```bash
 bash install.sh --non-interactive --grant all --deny attributeSubscribers,estimateJobValue
 ```
 
-Without answers the upgrade stops before copying anything, and the installed version keeps running. Option D's `bootstrap.sh` checks consent before it copies, but an older `bootstrap.sh` copies first. If it then stops at the consent step, the new scripts are in place with no consent recorded. Reporting and enforcement pause, each logging one `consent:` line, until you run:
+The current repository installer and Option D's current `bootstrap.sh` check consent before replacing the skill. Option B and older bootstrap scripts copy files first. If setup then stops for missing consent, the new scripts skip reporting and enforcement. Check the log for `consent:`. To record the same answers for the default profile, run:
 
 ```bash
 bash ~/.hermes/skills/revenium/scripts/consent.sh ensure --grant all --deny attributeSubscribers,estimateJobValue
 ```
 
-Rolling back to an earlier release brings back the old behaviour. Earlier scripts don't read `consent.json`.
+If you roll back to scripts that predate consent, they ignore `consent.json`.
 
 ## Moving to the Hermes plugin
 
-A host can run the skill install and the `revenium` plugin together. The skill keeps each job it already has: its `revenium-classifier` plugin classifies, its shell hooks enforce and its crontab reports. The plugin stands down for each one. To hand everything to the plugin:
+While both installs are active, the `revenium` plugin defers to an enabled `revenium-classifier` for classification and API capture. It checks each shell hook separately. A matching `hooks` entry in `config.yaml` must have no matcher and must have approval through `shell-hooks-allowlist.json`, `hooks_auto_accept` or `HERMES_ACCEPT_HOOKS`. A commented or unapproved entry does not disable the plugin hook. The plugin cannot see a process-only `--accept-hooks` flag, so both hooks may run in that case.
+
+Before switching, check every profile. `uninstall-cron.sh` removes entries for **all profiles**. Install and enable `revenium` first, then run the profile-specific steps for each home:
 
 ```bash
 bash ~/.hermes/skills/revenium/scripts/uninstall-cron.sh
@@ -44,9 +44,11 @@ hermes revenium consent adopt         # copy the installer's consent into the pl
 hermes plugins config revenium        # set your consent switches and credentials
 ```
 
-The plugin never takes over the installer's consent record by itself, so `consent adopt` is the step that hands it over. It copies the six answers into the plugin settings without changing any of them. Skip it and the plugin's consent settings are ignored.
+`consent adopt` copies the installer's six answers into the plugin settings. Until then, the installer controls consent. Changing a plugin switch does not transfer control. After adoption, a revoked permission takes effect on the next hook. The scheduler also refreshes consent on each tick, even when cron handles reporting.
 
-The plugin picks up within about 150 seconds of the last crontab run. It uses the same `state/revenium/` directory, ledgers and taxonomies, so nothing is reported twice and no learned label is lost. Run `hermes revenium status` to see which side owns each part. To go back, rerun `install.sh` with `--force-installer`, or run `consent.sh set --force-installer --grant <list>`. Without that flag `consent.sh` refuses to change a record the plugin governs.
+Restart the process serving each profile and run a turn. The first hook starts that profile's scheduler. It defers to cron while the last cron heartbeat is less than 150 seconds old. On a later tick it can resume reporting from the same `state/revenium/` ledgers and taxonomies. Check `hermes revenium status` for ownership and the last run.
+
+To switch back, rerun `install.sh` with `--force-installer`. To change only consent ownership, use `consent.sh set --force-installer --grant <list>`. Without that flag `consent.sh` refuses to change a plugin-managed record.
 
 ## Option A — the host has the repo, or internet access
 
@@ -65,8 +67,8 @@ and tries to restart the gateway.
 # from the repo root locally — note the absent --delete
 rsync -av -e ssh skills/revenium/ <user>@<host>:~/.hermes/skills/revenium/
 
-# then re-run the installer on the host; it skips credentials already in
-# `revenium config show`. Add --profile <name> / --all-profiles on a fleet.
+# Confirm the CLI settings from `revenium config show` on the host.
+# Add --profile <name> / --all-profiles on a fleet.
 ssh <user>@<host> 'bash ~/.hermes/skills/revenium/scripts/install.sh'
 ```
 
@@ -117,9 +119,7 @@ curl -fsSL https://raw.githubusercontent.com/revenium/hermes-revenium/main/skill
 
 ## What this release changes on an install that adopts none of it
 
-On a single-profile host with the settings below, the tested metering requests use
-byte-identical argv compared with the previous release. This comparison covers the
-arguments sent to Revenium. Profile resolution changed even without new settings.
+The single-profile compatibility tests compare metering arguments (argv) with saved fixtures. With the features below off and reporting permitted, the tested arguments are byte-identical. This comparison does not cover changes to consent or profile resolution.
 
 - `REVENIUM_AUX_METERING` defaults to `enabled`. Set it to `disabled` to stop auxiliary
   usage metering. The environment overrides `auxMetering` in `config.json`. An unknown
@@ -129,18 +129,14 @@ arguments sent to Revenium. Profile resolution changed even without new settings
   `jobs outcome-update --help` advertises it. The CLI versions checked for this release
   didn't advertise the flag. Tests cover both cases. See [the CLI request](cli-verb-ask.md).
 - Leave `valuationSource` unset to keep the local hours × rate calculation.
-- Session profile resolution has no off switch. It changes how a shared gateway
-  identifies the profile that owns a session.
+- The classifier always checks `profile_name` when resolving a session on a shared gateway.
 
 ### The one change with no switch
 
 When the session row has a usable `profile_name`, the classifier uses it to find the
 owning profile. You can't disable this lookup.
 
-The bug fix addresses a mismatch between session keys and session IDs. The old code
-looked for a session key pattern (`agent:<profile>:...`) in session IDs. None of the IDs
-on the measured hosts matched. The pattern still serves as a fallback when the row
-lookup gives no answer.
+The bug fix distinguishes session keys from session IDs. The old code looked for `agent:<profile>:...` in session IDs. None of the IDs on the measured hosts matched. The classifier still tries that pattern when the row lookup gives no answer.
 
 On a single-profile host without a `profiles/` directory, the classifier uses
 process-level paths. `tests/test_phase60_feature_off_closeout.py` compares the
@@ -174,14 +170,9 @@ the plugin installer:
 bash ~/.hermes/skills/revenium/scripts/install-plugin.sh
 ```
 
-Delete any `.bak` copies of the skill under `~/.hermes/skills/`. Plugin discovery
-scans their bundled `plugins/` directories and a stale duplicate can shadow the real one.
+Move any `.bak` copies outside `~/.hermes/skills/`. Plugin discovery scans their bundled `plugins/` directories and can load a stale copy.
 
-Auxiliary usage metering defaults to on. Reported spend stays higher for the same
-traffic because reports now include auxiliary calls. On the first tick, the new ledger
-is empty, so cron also reports each identity's cumulative pre-upgrade usage. To turn off
-auxiliary metering, set `REVENIUM_AUX_METERING=disabled`. See
-[Auxiliary usage migration](migration-auxiliary-usage.md) before upgrading.
+If this is your first upgrade with auxiliary metering, cron reports cumulative usage when the ledger is empty. Later reports include new auxiliary calls. To exclude them, set `REVENIUM_AUX_METERING=disabled`. See [Auxiliary usage migration](migration-auxiliary-usage.md) before upgrading.
 
 Run `diagnose.sh` to check credentials, cron, ledgers and the settle gate. The
 read-only report includes plugin and hook status and a summary for each profile:

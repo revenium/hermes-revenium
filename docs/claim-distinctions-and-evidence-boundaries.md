@@ -6,8 +6,8 @@ Passing a regression test tells you the fix worked in that test. It doesn't tell
 whether anyone deployed the fix, whether the bug recurred or what the fix was worth.
 [Job value and ROI](value-and-roi.md) explains how the skill estimates and reports value.
 
-This page is in the repository only. Tap installations include the skill references
-that define the evidence labels, configuration keys and assessment schema.
+This guide lives in the repository. The skill references define the evidence labels,
+configuration keys and assessment schema.
 
 ## Output, outcome, valuation, impact, ROI
 
@@ -16,16 +16,16 @@ passing test suite. The classifier uses that evidence to infer `SUCCESS`, `FAILE
 `CANCELLED`.
 
 **Outcome** is what happened after someone accepted and used the output. A bug that
-stopped recurring after deployment is an outcome. The agent's self-verification doesn't
-establish adoption.
+stopped recurring after deployment is an outcome. The reporter maps `SUCCESS` to
+`CONVERTED` even when it has no evidence of deployment. That mapping alone can't establish adoption.
 
 **Valuation** assigns money to an observed or assumed outcome. By default,
 `llmOutcomeEvaluation` multiplies estimated hours saved by a loaded hourly rate.
 The transcript doesn't establish that anyone would have spent those hours.
 
 **Impact** is the difference the agent made relative to what would have happened without
-it. Estimating that difference requires an identification strategy, such as a control
-group, a natural experiment or a before-and-after comparison that accounts for confounders.
+it. To estimate that difference, compare similar work with and without the agent. A control
+group or a natural experiment can help separate the effect of the agent from other changes.
 `references/job-declaration.md` defines `ImpactStudyResult`. The skill runs no study.
 
 **ROI** compares a valuation with cost. Uncertainty in either input carries through to
@@ -43,8 +43,9 @@ the ratio. Even with an exact cost, a ratio based on a model estimate remains an
    that connects the operational change to the business metric.
 7. **Monetized value.** Convert the business outcome to money using a documented method.
 
-`llmOutcomeEvaluation` estimates link 7 from links 1 and 2. It observes none of links 3
-through 6. Hours saved are an assumption.
+The default evaluator uses execution and output (1 and 2) to estimate value (7). It
+doesn't observe steps 3 through 6. If several jobs contributed to one fix, crediting
+each with the full amount would count the same benefit more than once.
 
 ## Evidence labels and the product-truth boundary
 
@@ -71,9 +72,9 @@ See [Evidence-class precedence](evidence-class-precedence.md).
 ## Why a model-estimated value is a hypothesis
 
 The default LLM evaluator sees the transcript, not the downstream result. The skill
-calculates `estimated_value` as `estimated_hours_saved x assumed_loaded_rate`. It caps
-each input independently, records both assumptions and discards any total the model
-supplies. A separate resolver decides whether to report the estimate.
+calculates `estimated_value` as `estimated_hours_saved x assumed_loaded_rate`. It rejects
+estimates that exceed either input limit, records both assumptions and discards any
+total the model supplies. A separate resolver decides whether to report the estimate.
 
 The model-only path yields `MODEL_ESTIMATED`. A non-LLM evaluator must declare its own
 evidence class. See "What `MODEL_ESTIMATED` means" in
@@ -91,19 +92,24 @@ evidence class. See "What `MODEL_ESTIMATED` means" in
 - **"estimated ROI under stated assumptions"** applies when you report a ratio based on
   a model estimate and include its assumptions.
 
-These phrases are guidance. The repository checks all shipped text for prohibited claims
-of measurement, realized savings, agent causation, established business value or causal
-effect without supporting evidence. The exact patterns live in
+The repository checks for specific phrases that overstate what the evidence shows.
+Passing that check doesn't validate a claim. The exact patterns live in
 [`tests/test_repository.py::test_no_prohibited_claim_language_left`](../tests/test_repository.py),
 following the "Legacy naming guards" convention in `CLAUDE.md`.
 
 ## Configuration and privacy modes
 
-`llmOutcomeEvaluation` defaults to off. A missing, unreadable or malformed configuration
-leaves it disabled. With the default evaluator, enabling evaluation sends transcript data to your
-configured model provider even if you withhold estimates from Revenium. Reporting a model estimate requires
-both `experimentalReportEstimates` and `reportModelEstimates`. Withholding the number
-doesn't withhold provenance or the operator-supplied `costs` by job type and category.
+Classification and evaluation can each send transcript excerpts to your model provider.
+The profile must grant `classifyTasks` to infer jobs. Evaluation also requires
+`estimateJobValue` and a literal `true` for `llmOutcomeEvaluation.enabled`. Missing or
+malformed configuration leaves evaluation off. A missing or unreadable consent record
+grants nothing.
+
+`reportToRevenium` controls automatic reporting. For a model estimate, both
+`experimentalReportEstimates` and `reportModelEstimates` must be `true` when the
+classifier assesses the job and when the reporter sends it. Withholding the amount
+still allows the reporter to send job details, provenance and configured `costs`. Turning
+off evaluation doesn't withdraw a pending report.
 See [`docs/configuration.md`](configuration.md) and
 [`references/config-schema.md`](../skills/revenium/references/config-schema.md).
 
@@ -118,9 +124,9 @@ outcome assessment (`assessment`), economic valuation, evidence resolution and
 reportability, cohort impact and Revenium reporting. Cohort impact defines a contract
 only. No estimator ships with it.
 
-An implementation registers its name and declares its own evidence class. Selecting a
-rate card, for example, can yield a configured estimate even when a model supplied the
-hours.
+A registered rate card can set the hourly price while the model supplies the hours.
+`CUSTOMER_CONFIGURED` describes the source of the valuation. It doesn't mean anyone
+measured the time.
 
 Choose the implementation for each `boundaries` field (`classification`, `valuation` and
 `evidence`) and set `llmOutcomeEvaluation.evaluator` for output and outcome assessment.
@@ -134,8 +140,9 @@ For a value correction, run `correct-assessment.sh` with `--job-id`, `--value`,
 `--currency` and `--reason`. For a mechanism-only correction, supply `--mechanism`
 instead of the amount and currency. Neither `cron.sh` nor `install-cron.sh` invokes it.
 
-The script appends a revision to the sidecar without changing the original bytes.
-`sequence` starts at `1` for each job. When available, `prior_value_low`,
+The script appends a revision and sends the reason to Revenium. It sets `sequence`
+to the number of nonempty lines already in the sidecar (`1` for a single assessment).
+When available, `prior_value_low`,
 `prior_value_base`, `prior_value_high` and `prior_currency` preserve the prior estimate.
 
 A value correction sends the corrected base as `--outcome-value`. In
@@ -153,8 +160,8 @@ each case in `tests/test_phase47_end_to_end.py`:
 - An abstention reports the outcome with `evaluator` and `evaluator_version` but no value
   flags (`test_abstention_path_ships_outcome_with_provenance_and_no_value`).
 - A withheld estimate has a local `value_low` and `reportability_status` of `candidate`.
-  The reporter sends provenance (`evidence_class`, `evaluator`, `evaluator_version` and
-  `model`) without the amount
+  With reporting consent, the reporter can send the class in `basis.evidence` and
+  evaluator details such as `model` in `estimator` without the amount
   (`test_withheld_candidate_path_withholds_value_and_keeps_provenance`).
 - If supplied costs meet or exceed the estimate, `net_value` is zero or negative. The
   skill doesn't clamp it. For a reportable value, the reporter calculates the net from
@@ -187,11 +194,9 @@ Neither impact class is available to an evaluator.
 
 ### Two requirements recorded as partial rather than closed
 
-The original milestone left EGV-02 and EGV-05 open. Later changes addressed them:
-
 - **EGV-02.** Phase 48 (2026-08-29) distinguished trusted `register()` declarations in
   `boundary_registry.py` from untrusted model output. Phase 50 implemented the amended
-  rule in `classifier.py`. The sidecar now records the winning class and authority.
+  rule in `classifier.py`. The sidecar records the class and which implementation supplied it.
   See `docs/evidence-class-precedence.md`.
 - **EGV-05.** The reporter accepts all six mechanisms. `correct-assessment.sh --mechanism`
   (Phase 51) and a registered valuation implementation (Phase 54) can supply operator-only

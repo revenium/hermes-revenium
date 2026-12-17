@@ -1,8 +1,6 @@
 # Migrating to Guardrails-Native Budget Enforcement
 
-After you upgrade to v1.3, the next cron tick migrates your `revenium alerts budget`
-threshold to a `revenium guardrails` budget rule. By default the new rule enforces
-the limit immediately. To observe traffic first, set shadow mode before that tick.
+With `enforceBudgets` on, cron migrates a legacy `revenium alerts budget` threshold to a `revenium guardrails` budget rule. New rules enforce by default. To observe traffic first, set shadow mode before the first eligible tick. Verify the actual limits and mode if setup reuses a rule.
 
 ## What changed
 
@@ -11,8 +9,8 @@ In `config.json`, v1.3 reads the `ruleIds` array for enforcement. It keeps the v
 
 | Field | Type | Status |
 |-------|------|--------|
-| `ruleIds` | array of strings | Active (v1.3): IDs of Revenium guardrail rules |
-| `alertId` | string | Deprecated (v1.2): orphaned after auto-migration; preserved for reference |
+| `ruleIds` | array of strings | Identifies the guardrail rules to check (v1.3). |
+| `alertId` | string | Identifies the old alert (v1.2). Migration retains it for reference. |
 
 The remaining fields (`autonomousMode`, `notifyChannel`, `notifyTarget` and
 `organizationName`) survive unchanged through the migration. For the complete
@@ -24,16 +22,12 @@ after verifying the new rule.
 
 ## What happens automatically
 
-If `config.json` contains a legacy `alertId` and no `ruleIds`, `cron.sh` runs
-`setup-guardrails.sh --from-alert <id> --auto` before metering. On the next
-per-minute tick the script:
+If `config.json` contains a legacy `alertId` but no populated `ruleIds` array, `cron.sh` runs `setup-guardrails.sh --from-alert <id> --auto` before metering when budget enforcement is permitted. The script:
 
 1. Looks up the legacy alert via `revenium alerts budget list --output json`,
    filtering on the stored `alertId`.
-2. Derives `--hard-limit` from the alert's threshold and `--warn-threshold` as
-   80% of that limit (matching the default convention for new setups).
-3. Creates an equivalent team-wide `TOTAL_COST` budget rule via
-   `revenium guardrails budget-rules create`.
+2. Uses the alert threshold for `--hard-limit` and calculates `--warn-threshold` at 80% of that limit.
+3. Looks for a rule with the same filters, period and grouping. It can reuse that rule or create a `TOTAL_COST` rule with `revenium guardrails budget-rules create`.
 4. Writes `ruleIds: [<new-rule-id>]` to a temporary copy of `config.json` and
    atomically renames it over the original. All other fields, including the legacy
    `alertId`, stay intact.
@@ -44,19 +38,14 @@ per-minute tick the script:
    deprecation: legacy alertId <id> orphaned, migrated to ruleId <new-id>
    ```
 
-Once `config.json` contains `ruleIds`, the migration exits before making an API
-call. Subsequent ticks do not create duplicate rules.
+Once `ruleIds` is nonempty, later migration attempts exit before calling the API.
 
 The original alert continues to accumulate budget data independently. Removing
 `alertId` from `config.json` does not delete that alert.
 
 ## We preserve your enforcement posture
 
-If the old alert halted your agent in autonomous mode, the same hard limit applies
-after the upgrade. Creating a shadow rule by default would suspend enforcement
-during an active breach.
-
-An agent halted before the upgrade remains halted afterward.
+A new rule uses the old alert's hard limit and period. A reused rule keeps its own limit and shadow setting. Check both before relying on it. To halt Hermes, you also need `enforceBudgets`, `autonomousMode` and active enforcement hooks. Migration does not clear an existing halt.
 
 To test the rule against real traffic without blocking, add this line to
 `~/.hermes/state/revenium/env` before the first cron tick after upgrading:
@@ -68,31 +57,26 @@ REVENIUM_MIGRATE_SHADOW_MODE=true
 Cron reads the file before it runs `setup-guardrails.sh`. The script then creates
 the rule in shadow mode.
 
-Once you have validated the v1.3 path against your real traffic, clear the
-`REVENIUM_MIGRATE_SHADOW_MODE` line from `~/.hermes/state/revenium/env`, then
-re-run setup in interactive mode to recreate the rule with enforcement enabled:
+To enforce the limit after testing, remove `REVENIUM_MIGRATE_SHADOW_MODE` from `~/.hermes/state/revenium/env` and rerun interactive setup:
 
 ```bash
 bash ~/.hermes/skills/revenium/scripts/setup-guardrails.sh --interactive
 ```
 
-`revenium guardrails budget-rules update` cannot change an existing hard limit. To
-change the threshold, choose recreate at the `[r]ecreate / [c]ancel` prompt. The
-`--interactive` script deletes the rule and creates its replacement.
+`revenium guardrails budget-rules update` cannot change a hard limit. At `[r]ecreate / [c]ancel`, `r` attempts to delete every listed rule before asking for new settings. Check whether another host relies on those rules first.
+
+Press Enter or choose `c` to keep the existing rules and `autonomousMode` unchanged. The script prints `Cancelled.` and exits 0. Successful setup also exits 0. `hermes revenium budgets --interactive --autonomous` applies `--autonomous` and prints any next steps only after setup reports `completed`.
 
 ## Rules are scoped to `AGENT:IS:Hermes` by default
 
-With the v1.3 hotfix, `setup-guardrails.sh` defaults to `--group-by AGENT --filter AGENT:IS:Hermes`. That matches the default `--agent "Hermes"` on each `revenium meter completion` call. The rule groups spend by agent without relying on
-organization or subscription resolution.
+The v1.3 hotfix changed the default in `setup-guardrails.sh` to `--group-by AGENT --filter AGENT:IS:Hermes`. It matches `--agent "Hermes"` on `revenium meter completion` without relying on organization or subscription resolution.
 
 The original v1.3 default, `--group-by ORGANIZATION` without a filter, missed spend
 in child organizations when events went to the auto-discovery `UNCLASSIFIED`
 subscription. `--group-by AGENT --filter AGENT:IS:Hermes` matches those events by
 agent name.
 
-The agent name defaults to `Hermes` and is centralized in
-`scripts/common.sh::REVENIUM_AGENT_NAME`. Override it via environment when
-running multiple distinct Hermes installs against one Revenium tenant:
+`scripts/common.sh::REVENIUM_AGENT_NAME` defaults to `Hermes`. To distinguish installs that share a tenant, set a name for each:
 
 ```bash
 echo 'REVENIUM_AGENT_NAME=HermesProd' >> ~/.hermes/state/revenium/env
@@ -121,15 +105,10 @@ bash ~/.hermes/skills/revenium/scripts/setup-guardrails.sh \
   --filters-json '{"...": "..."}'
 ```
 
-`--filter` and `--filters-json` are mutually exclusive. Supported dimensions
-are AGENT, MODEL, PROVIDER, ORGANIZATION, CREDENTIAL, PRODUCT, SUBSCRIBER,
-TASK_TYPE; supported operators are IS and IS_NOT (per the upstream Revenium
-CLI contract).
+Use either `--filter` or `--filters-json`. Setup skips the existing-rule lookup for `--filters-json`. The CLI supports `IS` and `IS_NOT` for AGENT, MODEL, PROVIDER, ORGANIZATION, CREDENTIAL, PRODUCT, SUBSCRIBER and TASK_TYPE.
 
 If the dashboard shows `$0.00 / Total evaluations 0` despite successful metering,
-check whether an earlier v1.3 install created the rule without the AGENT filter. If
-so, delete that rule and rerun `setup-guardrails.sh` with the new default scope. See
-`references/troubleshooting.md`.
+check whether an earlier v1.3 install created the rule without the AGENT filter. If so, use `setup-guardrails.sh --interactive` to recreate it with the default scope. See `references/troubleshooting.md`.
 
 ## Orphan Cleanup (Optional)
 
@@ -140,7 +119,7 @@ Once `ruleIds` is active, you can leave `alertId` in `config.json` or remove it:
    tail -n 5 ~/.hermes/state/revenium/revenium-metering.log
    cat ~/.hermes/state/revenium/guardrail-status.json
    ```
-   The status file's `rules[]` array should be non-empty and the newest cron-log line should show `HALT_TRANSITION=false` (or `=true` if a budget is already over).
+   Match `rules[]` to the IDs in `config.json`. `HALT_TRANSITION=true` indicates a new halt. `HALT_TRANSITION=false` alone does not tell you whether an earlier halt is still active.
 
 2. Before deleting the legacy alert, confirm enforcement. Wait for a budget event
    or trigger a known warning or block. This check is optional but recommended.
@@ -156,7 +135,7 @@ Once `ruleIds` is active, you can leave `alertId` in `config.json` or remove it:
 
 ## What you'll see after a successful migration
 
-On the first cron tick after upgrading, the metering log records the migration:
+The original v1.3 log included the following messages. Current cron runs migration before metering, so the order can differ:
 
 ```
 [2026-05-22T14:00:01Z] [INFO ] [revenium] === Hermes Metering Reporter starting ===
@@ -192,7 +171,7 @@ v1.3 organization grouping. The hotfix defaults to grouping by agent.
 }
 ```
 
-(`haltedRule` and `haltedAt` are absent when `halted: false`.)
+With `halted: false`, the snapshot omits `haltedRule` and `haltedAt`.
 
 When a rule exceeds its hard limit in autonomous mode, the Hermes notification
 includes the enforcement event:
@@ -201,7 +180,7 @@ includes the enforcement event:
 Guardrail halt active — rule 'Engineering Budget' (TOTAL_COST, MONTHLY) at 102.5 of 100.0 hard-limit. To resume: bash ~/.hermes/skills/revenium/scripts/clear-halt.sh | Event: [2026-05-22T14:03:38.478Z] Rule 'Engineering Budget' blocked 1 request: TOTAL_COST $102.50 exceeded hard limit $100.00
 ```
 
-The text after the `|` separator is the most recent `revenium guardrails enforcement-events list` entry. If the events list API is unavailable or empty, the suffix becomes `Event: [(unavailable)] (unavailable)`. The halt still fires; only the audit detail is missing.
+After `|`, the notification shows the latest `revenium guardrails enforcement-events list` entry. If the API is unavailable or returns no events, the notification uses `Event: [(unavailable)] (unavailable)`. The halt still applies.
 
 ## Loud-on-failure behavior
 
@@ -227,14 +206,7 @@ Check `~/.hermes/state/revenium/revenium-metering.log` first. Each migration tic
 logs at least one line: `info` on success, `warn` for an outdated CLI or `error`
 for a failed migration.
 
-- `~/.hermes/state/revenium/migration-notify-state`: the notify-once gate file.
-  Its presence means "the operator has been notified about the most recent failure
-  class." Its content is a 16-character SHA-256 hash that uniquely identifies the
-  failure class. Delete the file to force a fresh notification on the next failure.
-
-- Your configured Hermes messaging channel (`notifyChannel` + `notifyTarget` in
-  `config.json`): one notification per failure class is sent there. If those
-  fields are not set, the notification falls back to a `warn` line in the log.
+`~/.hermes/state/revenium/migration-notify-state` stores a 16-character SHA-256 hash of the failure class. The script treats the file as an indication that "the operator has been notified about the most recent failure class." It suppresses repeat messages to `notifyChannel` and `notifyTarget` in `config.json`. Without a configured destination, check the log for a `warn` line. Delete the file to request a fresh notification on the next failure.
 
 ## Manual recovery: the deleted-upstream-alert case
 
@@ -271,9 +243,7 @@ Cron sends the same message once to your configured channel. The script leaves
    revenium guardrails budget-rules list --output json | python3 -m json.tool
    ```
 
-   The new rule should appear with the expected `hardLimit`, `windowType` and a
-   status that is not shadow-mode (unless you chose shadow-mode during setup).
-   Enforcement against the new rule begins on the next cron tick.
+   Check `hardLimit`, `windowType` and `shadowMode`. With `enforceBudgets` on, cron checks the new rule on its next run.
 
 4. Optionally delete `~/.hermes/state/revenium/migration-notify-state` after recovery.
    Cron can then notify you even if the next failure has the same hash.
@@ -282,16 +252,14 @@ Cron sends the same message once to your configured channel. The script leaves
 
 Only `skills/revenium/scripts/setup-guardrails.sh` calls `revenium guardrails budget-rules create`.
 
-The script accepts CLI arguments by default, prompts for missing arguments with
-`--interactive` and migrates a legacy alert with `--from-alert <id> --auto`. All
-three modes call `create_rule` and `write_rule_ids_to_config`.
+The script accepts CLI arguments, prompts with `--interactive` or migrates a legacy alert with `--from-alert <id> --auto`. All three modes call `create_rule`. Interactive setup uses `write_rule_ids_and_config` to save notification and autonomous settings too. The other modes use `write_rule_ids_to_config`.
 
 The migration checks `ruleIds` in `config.json` rather than a separate sentinel
 file. Once migration succeeds, later attempts exit 0 before calling the API.
 
 Before checking for an existing rule or creating one, the script takes an exclusive
 `flock` on `~/.hermes/state/revenium/rules.lock` (`RULES_LOCK_FILE` in `common.sh`).
-Concurrent retries cannot create duplicate rules.
+This serializes local attempts. It cannot prevent another host from creating a matching rule or detect a duplicate when the CLI lookup fails.
 
 `setup-guardrails.sh` writes the updated configuration to a temporary file and
 atomically renames it over the original. It never changes or removes `alertId`.

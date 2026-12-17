@@ -2,9 +2,7 @@
 
 [← Documentation index](README.md)
 
-`hermes skills install` gives Hermes `SKILL.md` and the support files it names.
-Run the bootstrap in Option 1 to install the classifier plugin, register the budget
-hooks and schedule metering. See [What's actually installed](../README.md#whats-actually-installed).
+For per-minute reporting even when Hermes isn't running, use Option 1. `hermes skills install` downloads the skill. The bootstrap installs the classifier plugin, registers shell hooks and schedules metering. See [What's actually installed](../README.md#whats-actually-installed).
 
 If you copy the skill yourself, follow [Set up guardrails, cron and
 hooks](#set-up-guardrails-cron-and-hooks). Publishing the skill makes it discoverable
@@ -14,7 +12,7 @@ but doesn't install it on a host.
 
 ### The Hermes plugin
 
-The same directory, `skills/revenium/`, is also a Hermes plugin named `revenium`. It isn't in the Hermes catalog yet. Once it is, `hermes plugins install revenium` gives you classification, reporting and budgets without the bootstrap, the crontab or shell hooks in `config.yaml`. The [plugin README](../skills/revenium/README.md) covers setup. The main difference: the plugin reports only while a Hermes process is running, because a plugin can't install a crontab entry.
+`skills/revenium/` also packages the `revenium` plugin. It isn't listed in the Hermes catalog yet. Once listed, `hermes plugins install revenium` will install it without the bootstrap, a crontab entry or shell hooks in `config.yaml`. The first hook for a profile starts its reporting thread. When Hermes exits, the thread stops. See the [plugin README](../skills/revenium/README.md) for setup.
 
 ### Option 1: `hermes skills install` (recommended)
 
@@ -89,7 +87,7 @@ mkdir -p ~/.hermes/skills
 cp -R skills/revenium ~/.hermes/skills/
 ```
 
-Alternatively, run the repository installer to copy the skill and set up the plugin:
+To copy the skill and set up the plugin in one step, run the repository installer:
 
 ```bash
 bash install.sh
@@ -113,28 +111,28 @@ checkout.
 bash ~/.hermes/skills/revenium/scripts/install.sh
 ```
 
-You can rerun the installer without duplicating rules or cron entries. If the
-gateway restart fails, restart it manually to load the plugin.
+The installer skips budget setup when `ruleIds` is nonempty. If the gateway restart fails, restart the process serving the profile to load the plugin.
 
 | Flag | Effect |
 |---|---|
-| `--hard-limit N --period P` | Set the budget without prompting |
+| `--hard-limit N --period P` | Supply both values to skip the budget prompts on a new install. |
 | `--organization-name <name>` | Set the ORGANIZATION dimension |
-| `--non-interactive` | Take credentials from the `REVENIUM_*` environment variables |
+| `--non-interactive` | Use `REVENIUM_*` or saved CLI credentials. For a new install, supply consent and either both budget flags or `--skip-guardrails`. |
 | `--profile <name>`, `--all-profiles` | Configure multiple profiles. See [Multi-profile installs](fleet.md) |
 | `--shadow-mode` | Create rules that observe usage without blocking it. Metering still reports usage. |
-| `--skip-guardrails`, `--skip-cron`, `--no-restart` | Omit a step |
+| `--skip-guardrails`, `--skip-cron`, `--no-restart` | Skip rule setup, cron installation or the gateway restart, respectively. |
 | `--grant <list>`, `--deny <list>` | Answer the consent questions without a prompt. See below |
 | `--consent-only` | Record consent for every target profile and stop |
+| `--force-installer` | Return control of consent to the installer if the plugin manages it. |
 
-The installer asks for consent before it changes anything: whether to record usage, classify work, report to Revenium, include who prompted Hermes, enforce budgets and estimate job value. [Privacy and consent](privacy.md) explains each one. Without a terminal, pass the answers as flags or the installer stops with nothing changed:
+The installer asks about unanswered permissions for each profile. [Privacy and consent](privacy.md) explains what each one allows. Without a terminal, supply the missing answers as flags. This example assumes existing `ruleIds`. It enables recording, classification, reporting and budget enforcement but excludes subscriber IDs and value estimates:
 
 ```bash
 bash ~/.hermes/skills/revenium/scripts/install.sh --non-interactive \
   --grant all --deny attributeSubscribers,estimateJobValue
 ```
 
-To customize a step, run the corresponding script below instead of `install.sh`.
+If you run individual scripts instead of `install.sh`, first run `bash ~/.hermes/skills/revenium/scripts/install.sh --consent-only`. Installing hooks or creating a rule does not grant permission to enforce it.
 
 ### Credentials (all four required)
 
@@ -161,12 +159,13 @@ the `/profitstream` path. Without it every call fails with "Resource not found".
 bash ~/.hermes/skills/revenium/scripts/setup-guardrails.sh --interactive
 ```
 
-The script asks for a hard limit, period, organization name, autonomous mode and
-notification channel and optionally for per-task-type rules. It then creates the Revenium
-budget rules and writes `ruleIds` into `~/.hermes/state/revenium/config.json`. It needs
-the four credentials above.
+Interactive setup uses the credentials above to configure one budget across task types. If Revenium already has a rule with the same period, grouping and filters, setup can reuse it. Check its hard limit and shadow mode. Neither setting determines whether a rule matches.
 
-Installs still carrying a legacy `alertId` migrate on the first cron tick: see
+If `config.json` already lists rules, press Enter or choose `c` to keep them. Choosing `r` attempts to delete the listed rules before asking for new limits. Check whether other hosts share them first.
+
+With `hermes revenium budgets --interactive --autonomous`, cancelling at the existing-rule prompt prints `Cancelled.` and exits 0. It leaves `autonomousMode` unchanged and prints no setup advice. Only completed setup applies `--autonomous`.
+
+With `enforceBudgets` on, cron migrates a legacy `alertId` on its first eligible run. See
 [Guardrails migration](migration-guardrails.md).
 
 ### The per-minute metering cron
@@ -175,10 +174,7 @@ Installs still carrying a legacy `alertId` migrate on the first cron tick: see
 bash ~/.hermes/skills/revenium/scripts/install-cron.sh
 ```
 
-Cron reports usage from `~/.hermes/state.db` to Revenium and refreshes
-`~/.hermes/state/revenium/guardrail-status.json`. Hermes can't add crontab entries
-itself. If you skip this step and no snapshot exists, the agent reports "Guardrail
-status not yet available" before every operation.
+With `reportToRevenium` on, cron reports usage from `~/.hermes/state.db`. With `enforceBudgets` on, it refreshes `~/.hermes/state/revenium/guardrail-status.json`. If no snapshot exists, the skill may report "Guardrail status not yet available".
 
 For updates more often than every 60 seconds, set a shorter interval. Cron still runs
 once a minute but repeats the metering loop within that minute.
@@ -200,8 +196,7 @@ bash ~/.hermes/skills/revenium/scripts/install-hooks.sh
 ```
 
 The script registers `pre_llm_call`, `pre_tool_call` and `post_tool_call` in
-`~/.hermes/config.yaml`. Approve each hook when Hermes first prompts you. Until then,
-the hooks won't enforce budgets or capture tool events.
+`~/.hermes/config.yaml`. Approve each hook when Hermes prompts you. Approval lets Hermes run the script. The script still checks consent for enforcement or tool capture.
 
 ### The classifier plugin
 
@@ -229,21 +224,17 @@ reconfigure the rules.
 1. Set all four credentials with `install.sh` or `revenium config set`.
    `setup-guardrails.sh` doesn't prompt for credentials. It checks only that a Team ID
    resolves and exits if it can't find one.
-2. Optionally enter an organization name for Revenium attribution.
-3. Enter a hard limit, warning threshold and period (`DAILY`, `WEEKLY`, `MONTHLY`,
-   `QUARTERLY`).
+2. Enter a hard limit and period (`DAILY`, `WEEKLY`, `MONTHLY` or `QUARTERLY`). Setup calculates the warning threshold at 80% of the limit for a new rule.
+3. Optionally enter an organization name for Revenium attribution.
 4. Specify whether the agent runs autonomously and which Hermes messaging channel
    should receive halt notifications.
 
-The script creates the rule with `revenium guardrails budget-rules create` and writes
-`ruleIds` to `~/.hermes/state/revenium/config.json`.
-
-If setup fails, the script writes no partial configuration. See
+Setup uses `revenium guardrails budget-rules create` for a new rule and saves the new or reused ID in `~/.hermes/state/revenium/config.json` under `ruleIds`. A failed replacement can leave the old IDs in the file even if deletion succeeded. See
 [`references/setup.md`](../skills/revenium/references/setup.md) for the full procedure.
 
 ## Verify the install
 
-The hook checks below confirm registration. You still need to approve the hooks in Hermes.
+For a default skill install with budgets enabled, check registration and saved rule IDs. These checks do not establish that Hermes has run the hooks.
 
 ```bash
 crontab -l | grep hermes-revenium-metering         # one entry
@@ -266,8 +257,7 @@ For a read-only report that also checks the ledgers, settle gate and plugin stat
 bash ~/.hermes/skills/revenium/scripts/diagnose.sh
 ```
 
-When a block-band rule fires under autonomous mode, the agent emits this directive
-verbatim, with values substituted from `guardrail-status.json::haltedRule`:
+When a non-shadow rule blocks usage in autonomous mode, the skill specifies this directive verbatim, with values from `guardrail-status.json::haltedRule`:
 
 ```
 Guardrail halt active — rule '[name]' ([metricType], [windowType]) at [currentValue] of [hardLimit] hard-limit. To resume: `bash ~/.hermes/skills/revenium/scripts/clear-halt.sh`

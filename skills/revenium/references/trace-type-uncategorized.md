@@ -1,32 +1,22 @@
 # Trace type shows `uncategorized`
 
-If completions show `traceType: uncategorized` instead of a job type such as
-`code_review`, `refactor` or `planning`, check the root session's marker. This can
-affect one session or a fleet even when `revenium-metering.log` shows successful
-`Reported: session=...` entries and the ledger (`revenium-hermes.ledger`) keeps growing.
+If `traceType` shows `uncategorized` instead of `code_review`, `refactor` or `planning`, check the root session's job marker. Successful `Reported: session=...` entries and a growing `revenium-hermes.ledger` tell you the reporter sent usage. They do not establish that it found a job.
 
-`--trace-type` is sent only when the installed `revenium` CLI advertises the flag. A CLI that
-lacks it gets no `--trace-type` argument at all, not a literal
-`uncategorized` one. Seeing the string `uncategorized` in Revenium rather than
-a missing field proves the CLI supports the flag and the reporter reached the
-job-classification lookup but found nothing usable. Start at the marker lookup instead of
-checking `revenium --version` or CLI flags.
+The reporter passes `--trace-type` only when the installed `revenium` CLI advertises it. If the field is missing, check CLI support. If the reporter explicitly sends `uncategorized`, start with the marker lookup.
 
-The `revenium-classifier` plugin writes a `kind:"job"` record under the profile
-that owns the session. Every minute, cron looks for the *root* session's record
-in the directory its own environment specifies. Subagents inherit the root's job
-type, so a wrong or missing `traceType` affects every completion in the trace.
+The classifier writes a `kind:"job"` record under the owning profile. Every minute the reporter looks in its own markers directory for the root's job. Subagents inherit that job type. Check `classifyTasks` consent first. Without it the plugin writes neither markers nor a `.ready` file.
+
+Replace `<root-session-id>` and `<profile>` in these commands before running them. Use the affected profile's paths and keep marker contents private.
 
 ```bash
 # Where the reporter (cron-side) resolves the markers directory for the default profile
 echo "${REVENIUM_MARKERS_DIR:-${HOME}/.hermes/state/revenium/markers}"
 
 # The marker file a specific root session's job record would live in
-cat ~/.hermes/state/revenium/markers/<root-session-id>.jsonl 2>/dev/null | python3 -m json.tool 2>/dev/null || echo "no marker file for this session"
+python3 -m json.tool --json-lines ~/.hermes/state/revenium/markers/"<root-session-id>".jsonl
 ```
 
-If that marker file does not exist or exists with no `kind:"job"` line inside it, the reporter
-falls back to `uncategorized` for every completion in that trace.
+A missing file or a file without a usable `kind:"job"` record can leave the trace `uncategorized`.
 
 ## No marker file for the root session
 
@@ -37,21 +27,15 @@ ls -la ~/.hermes/state/revenium/markers/<root-session-id>.jsonl
 # ls: cannot access '...': No such file or directory
 ```
 
-The classifier's `on_session_end` hook either never ran for this session or failed before
-writing the marker. A registration outage, where Hermes never loaded the plugin,
-caused a nine-day fleet-wide incident. The check below detects this outage.
+A missing marker can mean the plugin never loaded, classification failed or the session is still waiting for its first classification. Check the process that handled the session.
 
-First confirm which process serves this profile. The plugin is loaded once
-at process start and on a desktop-app host the gateway is usually not the owner:
+Hermes loads plugins at startup. On a desktop host, identify the server before restarting anything:
 
 ```bash
 ps -axo pid,lstart,command | grep -E 'hermes.*(serve|gateway run)' | grep -v grep
 ```
 
-A `--profile <name> serve` process is spawned by the Hermes desktop app: quit and reopen the
-app to reload it. `hermes gateway restart` will not affect it and a gateway whose
-`HERMES_HOME` is the default home never touches a profile at all. Compare each process's start
-time against the plugin's mtime. A server older than the plugin cannot have loaded it.
+The desktop app starts `--profile <name> serve`. Quit and reopen the app to reload that process. A gateway restart affects only sessions that gateway serves. Compare the process start time with the plugin's modification time to see whether it could have loaded the update.
 
 Check plugin registration from the installed scripts directory:
 
@@ -59,15 +43,13 @@ Check plugin registration from the installed scripts directory:
 bash ~/.hermes/skills/revenium/scripts/plugin-status.sh
 ```
 
-Listing the bundled source directory reported "present" throughout the nine-day
-outage. Hermes does not discover plugins there. `plugin-status.sh` checks both
-registration and runtime activity:
+During a nine-day outage the bundled source directory still looked "present". `plugin-status.sh` checks registration and recent session activity instead. It updates the local status file.
 
 | Exit code | Meaning | Next step |
 |-----------|---------|-----------|
-| `1` | Not registered: the plugin directory is absent from a Hermes plugin-discovery root or it is not listed in `plugins.enabled` | Run `bash ~/.hermes/skills/revenium/scripts/install-plugin.sh` |
-| `2` | Registered but not firing (liveness `stalled`): the plugin is placed and enabled, but the running gateway is not producing sentinels for recently-ended sessions | Restart the Hermes gateway so it reloads the plugin, then re-run `plugin-status.sh` to confirm |
-| `0` | Healthy: the registration path is fine | The cause is elsewhere in this document; continue to the sections below |
+| `1` | The plugin is missing, absent from `plugins.enabled` or lacks `classifyTasks` consent. | Check consent first. To repair a missing classifier in a skill install, run `bash ~/.hermes/skills/revenium/scripts/install-plugin.sh`. For the catalog plugin, check `hermes revenium status`. |
+| `2` | The plugin is registered but recent sessions lack the expected sentinels (`stalled`). | Check consent and restart the serving process if necessary. End a new session and rerun `plugin-status.sh`. |
+| `0` | The plugin is registered and either idle or firing. | Check the affected session. An idle process does not prove the hook ran. |
 
 If `plugin-status.sh` exits `0` but a fresh session ends without a marker, investigate
 the classifier. Running `bash ~/.hermes/skills/revenium/scripts/cron.sh` again cannot
@@ -75,10 +57,10 @@ create a marker.
 
 ## Marker file present, no job record
 
-The marker file exists but contains no line with `"kind": "job"`.
+Check the root's JSONL for `"kind": "job"`. The pattern also matches records with spaces around the colon.
 
 ```bash
-cat ~/.hermes/state/revenium/markers/<root-session-id>.jsonl | grep '"kind":"job"'
+grep -E '"kind"[[:space:]]*:[[:space:]]*"job"' ~/.hermes/state/revenium/markers/"<root-session-id>".jsonl
 # (no output)
 ```
 
@@ -89,8 +71,7 @@ the profile has task markers but no job, investigate the plugin as for a missing
 
 ## Markers directory mismatch (multi-profile / multiplexed installs)
 
-The classifier writes the marker to one directory; the reporter reads from a
-different one. The marker file exists on disk, but not where the reporter is looking.
+Compare the classifier's output directory with the one the reporter reads. Run the environment checks in the reporter's environment, not an unrelated login shell.
 
 ```bash
 # What HERMES_HOME the cron actually uses for this profile (check the crontab entry)
@@ -115,18 +96,13 @@ resolves paths and makes mismatches more likely.
 
 ### A recorded deployment assumption, not a supported configuration
 
-Some fleets use an external wrapper such as `cron-fleet.sh`. This skill neither
-ships nor reads it and has no detection or compatibility logic for it.
+Some fleets call `cron.sh` from an external wrapper such as `cron-fleet.sh`. This repository neither supplies nor detects that wrapper.
 
 This deployment assumes the wrapper sets `HERMES_HOME` to give each profile
 its own Hermes home instead of multiplexing namespaced sessions. Cron and the
 classifier then use the same per-profile `HERMES_HOME` and markers directory.
 
-Do not run this repository's per-profile cron (`install-cron.sh` invoked
-once per profile home) alongside such a wrapper. Two schedulers metering the same sessions
-double-report: each scheduler maintains its own ledger view of what it has already reported, so
-running both against the same profile's sessions produces duplicate `revenium meter completion`
-calls for the same usage. Pick exactly one fleet-scheduling mode per profile and never mix them.
+Do not run `install-cron.sh` per profile alongside a fleet wrapper. Schedulers with separate ledger views can double-report the same usage through `revenium meter completion`. Pick one scheduler per profile.
 
 ## Reporter runs before the classifier writes the marker
 
@@ -139,48 +115,26 @@ grep "^HERMES:<root-session-id>:" ~/.hermes/state/revenium/revenium-hermes.ledge
 # HERMES:<sid>:<total_tokens>:<now_ts>:<muid_or_synthetic>
 ```
 
-The ledger line is **5 colon-delimited fields**, not 4: `HERMES:<session_id>:<total_tokens>:
-<timestamp>:<muid>`. The timestamp is **field 4** (a millisecond-precision float, e.g.
-`1785250329.656`), not the last field. The 5th field is a per-completion marker id (or, on the
-zero-marker fallback path, a synthetic `unclassified-<timestamp>` value with no dots). That
-synthetic muid means **no marker muid was consumed** by the row: it is written for a markerless
-session, and also for a classified session's later growth, which now ships its latest
-classification (`--task-type`, trace and job link) instead of `unclassified`. Look at the
-`Reported:` log line to tell them apart: a carried row ends in ` carried_from=<muid> job=<id|none>`.
-If you are comparing this timestamp against something else to check a timing race, use field 4.
+For a simple session ID, `HERMES:<session_id>:<total_tokens>:<timestamp>:<muid>` has five colon-delimited fields. Field 4 is the timestamp (e.g. `1785250329.656`). If the ID itself contains colons, count from the right: the timestamp immediately precedes the marker ID.
 
-The reporter defers a session until either the classifier's `.ready` sentinel
-lands under the markers directory's `.ready/` subdirectory or the session ages past a settle
-window, whichever comes first. If job inference is slow enough (heavy concurrent load, a slow
-LLM call) that neither the sentinel nor the marker lands before the settle window elapses, the
-reporter reports the session as `uncategorized` and never revisits it, even after the marker
-eventually shows up.
+A synthetic `unclassified-<timestamp>` means the row consumed no marker. It can represent a markerless session or later usage that inherited a classification. In the latter case the `Reported:` log ends with ` carried_from=<muid> job=<id|none>`.
 
-A session whose **first turn** outlasts the settle window is a different case: the classifier
-only fires when that turn ends, so the window would elapse while the session was still running.
-While a healthy classifier is registered, the reporter keeps holding such a live session until its
-markers land, for at most `REVENIUM_UNCLASSIFIED_MAX_HOLD_SECONDS` (default 7200) from its start;
-the log shows `holding <sid> — live session awaiting its first classification`. A session past that
-cap, or one whose classifier never answered, still falls back as described here. A subagent's
-completions are held on the same terms until its root session's job marker lands (`holding <n>
-subagent session(s) of <root>`), so they ship carrying the root's job.
+The reporter normally waits for `markers/.ready/<sid>` or the settle window to expire. If it sends a completion before slow job inference finishes, it cannot revise that transaction when the marker arrives.
 
-Check the settle window in force on your host; do not assume the default:
+A long first turn can outlast the window. With a healthy classifier, the reporter waits for the first classification of a live session for up to `REVENIUM_UNCLASSIFIED_MAX_HOLD_SECONDS` (default 7200) from the start. Look for `holding <sid> — live session awaiting its first classification`. Subagents waiting for a root job use the same cap from the root's start. Look for `holding <n> subagent session(s) of <root>`.
+
+Check the crontab, any wrapper and the profile's `env` file for overrides:
 
 ```bash
 crontab -l | grep -o 'REVENIUM_CRON_SETTLE_SECONDS=[0-9]*'
-# no output means no override — the in-repo default of 600 seconds applies
+# No output means no match here. The repository default is 600 seconds.
 ```
 
-Compare timestamps before changing the window. All four failures look alike in
-Revenium. If inference regularly takes longer than the window, raise
-`REVENIUM_CRON_SETTLE_SECONDS`. This is a capacity or timing problem.
+Raise `REVENIUM_CRON_SETTLE_SECONDS` only if the timestamps show job inference regularly takes longer than the window.
 
 ## Reason codes in the metering log
 
-Every time the reporter falls back to `uncategorized`, it also writes exactly one `reason=` line
-to `revenium-metering.log` with one of three fixed reason codes. Grep the
-log directly rather than guessing from the wire value alone:
+Search `revenium-metering.log` for `trace-type fallback: reason=`. The reporter counts fallbacks each run but normally warns only once per session and reason. A change of reason can produce a new line.
 
 ```bash
 grep 'reason=' ~/.hermes/state/revenium/revenium-metering.log | tail -20
@@ -188,18 +142,12 @@ grep 'reason=' ~/.hermes/state/revenium/revenium-metering.log | tail -20
 
 | Reason literal | On-disk symptom | Next step |
 |-----------------|------------------|-----------|
-| `reason=plugin_unregistered` | `plugin-status.sh` reports the classifier is not registered (exit `1`) or registered but not firing (exit `2`): checked and reported FIRST, ahead of any marker-state reasoning | See "No marker file for the root session" above; run `plugin-status.sh` and follow its exit-code table |
-| `reason=no_job_classified` | The plugin is registered and healthy, but the marker lookup found nothing usable: either no marker file yet or a marker file with no `kind:"job"` line | See "Marker file present, no job record" and "Reporter runs before the classifier writes the marker" above |
-| `reason=marker_lookup_failed` | The plugin is registered and healthy, but reading the marker file itself raised an error (for example, something other than a plain file occupying that path or a permissions problem) | Inspect the marker path directly with `ls -la` and check ownership/permissions; this is not the same symptom as an absent file |
+| `reason=plugin_unregistered` | Registration failed or activity stalled. This check takes precedence over marker errors. | Follow the `plugin-status.sh` exit-code table above. |
+| `reason=no_job_classified` | The reporter found no usable job. The marker may be missing or contain tasks only. | Check classifier logs and compare reporting time with job inference. |
+| `reason=marker_lookup_failed` | The reporter hit a read error rather than a missing file. | Check the file type, owner and permissions with `ls -la`. |
 
-No in-plugin diagnostic could report `reason=plugin_unregistered` because the failure mode
-means the plugin never loaded. The cron therefore performs this check.
+The reporter checks registration because an unloaded plugin cannot log its own absence.
 
 ---
 
-Check `reason=` for registration problems (`plugin_unregistered`). Other causes
-of `uncategorized` include read errors (`marker_lookup_failed`) and missing or
-jobless markers (`no_job_classified`).
-For "marker present, no job record", check the classifier logs. A zero-job result,
-a failed LLM call and rejection of every proposed label all produce the same
-`no_job_classified` code and marker file.
+`no_job_classified` cannot distinguish a valid zero-job response from a failed model call or rejected labels. Check the classifier logs for that session.

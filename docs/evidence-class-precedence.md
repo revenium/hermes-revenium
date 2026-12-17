@@ -2,11 +2,19 @@
 
 [← Back to the docs index](README.md)
 
-A model can estimate hours saved. It can't decide what evidence supports the estimate.
+A rate card can supply an hourly rate while the model estimates the hours. To see why
+the record says `CUSTOMER_CONFIGURED`, check `evidence_class_authority` in the local
+sidecar. A value of `valuation` identifies the source of the label. It doesn't establish
+that anyone measured the hours.
+
 The classifier takes `evidence_class` from declarations in installed code, in this order:
 `evidence > valuation > classification > evaluator`. It skips empty declarations and
 `MODEL_ESTIMATED`. If the first remaining declaration fails validation, the classifier
 falls back to `MODEL_ESTIMATED` with authority `evaluator` instead of trying another class.
+
+For a valued assessment, the valuation declaration follows the implementation that
+priced the job. If `revenue_card_valuation_fixture` finds no matching entry and delegates
+to `hours_times_rate`, the card alone doesn't justify `CUSTOMER_CONFIGURED`.
 
 For label definitions and the assessment schema, see
 [`references/job-declaration.md`](../skills/revenium/references/job-declaration.md) and
@@ -15,9 +23,10 @@ For label definitions and the assessment schema, see
 ## Scope
 
 Phase 48 recorded the trust decision (RECON-03) and proposed a three-boundary rule
-(RECON-04). Phase 50 amended and implemented it on 2026-08-30. The dated amendment
-and outcome describe the four-boundary rule. Source line numbers, inventories and test
-counts below refer to the revisions under review at the time.
+(RECON-04). Phase 50 amended and implemented it on 2026-08-30. The source locations,
+registration counts and test results below refer to those revisions. Today, the classifier also needs `classifyTasks` consent to infer jobs.
+Assessment requires `estimateJobValue` consent and `llmOutcomeEvaluation.enabled` set
+to `true`. None of those settings determines the evidence class.
 
 ## The reconciliation verdict
 
@@ -31,16 +40,15 @@ supply that declaration. The two paths aren't "the same mechanism".
 Before Phase 50, `_declared_evidence_class(evaluator: str) -> str` (`classifier.py:1160`)
 resolved only the evaluator's declaration:
 
-1. `_declared_evidence_class` (`classifier.py:1160`): the entry point, taking exactly one
-   parameter, the caller-supplied evaluator name.
-2. `evaluators.resolve_evidence_class(name)` (`evaluators.py:130-134`): delegates to the
-   `output_assessment` boundary's own registry.
-3. `BoundaryRegistry.resolve_evidence_class(name)` (`boundary_registry.py:169-176`): looks the
-   name up in `self._entries`, returning the `evidence_class` string a `register()` call
-   declared at import time or `""` if the name is not a key in that dict.
+1. `_declared_evidence_class` (`classifier.py:1160`) took the evaluator name from the caller.
+2. `evaluators.resolve_evidence_class(name)` (`evaluators.py:130-134`) queried the
+   `output_assessment` registry.
+3. `BoundaryRegistry.resolve_evidence_class(name)` (`boundary_registry.py:169-176`)
+   looked up `name` in `self._entries`. It returned the `evidence_class` that `register()`
+   stored at import time or `""` for a missing entry.
 4. `evidence.resolve_declared_class(declared, allowed, default)` (`evidence.py:226-262`,
-   called from `classifier.py:1218`): the allow-list membership test: returns `declared` only
-   when it is a non-empty string present in `allowed`, else `default`.
+   called from `classifier.py:1218`) returned `declared` only for a nonempty string in
+   `allowed`. Otherwise it returned `default`.
 
 A non-string or missing name returns `""`. The allow-list check returns its default on
 exceptions (`evidence.py:250-263`). The outer handler returns `_forced_evidence_class()`
@@ -64,7 +72,7 @@ new declaration by editing the file.
 
 Phase 48 found nine `register(...)` calls that declared an `evidence_class`:
 
-| # | file:line | Registrant name | Registry (boundary) | Declared `evidence_class` |
+| # | Source | Registered name | Boundary | Declared `evidence_class` |
 |---|-----------|------------------|----------------------|----------------------------|
 | 1 | `evaluators.py:179` | `stub` | `output_assessment` (evaluators) | `_br.MASQUERADE_CLASS` (`MODEL_ESTIMATED`) |
 | 2 | `evaluators.py:222-226` | `system_of_record_assessment_fixture` | `output_assessment` | `OUTCOME_OBSERVED` |
@@ -97,9 +105,9 @@ registry. The Phase 48 decision didn't change that code or Phase 43's EGV-13 con
 
 ## The precedence rule
 
-Phase 48 proposed `evidence` > `valuation` > `evaluator`, taking the first non-empty
-`evidence_class` or `_forced_evidence_class()` if all three were empty. The implementation
-review found two problems with this proposal.
+Phase 48 proposed checking `evidence` > `valuation` > `evaluator` and accepting the
+first nonempty `evidence_class`. If all three were empty, `_forced_evidence_class()`
+would supply the default.
 
 ### Amendment (2026-08-30, Phase 50 Task 1 checkpoint "option-b"): the walk widens to four legs, and a vote must be non-forced, not merely non-empty
 
@@ -120,9 +128,9 @@ DECL-04 and Phase 50 criterion 1 without narrowing either.
 
 ### Why the other two candidates were rejected
 
-A floor of `MODEL_ESTIMATED` can't decide between `CUSTOMER_CONFIGURED` on a rate card
+Treating `MODEL_ESTIMATED` as a minimum still leaves a choice between `CUSTOMER_CONFIGURED` on a rate card
 (`valuation.py:315-319`) and `CUSTOMER_CONFIRMED` on a confirmation workflow
-(`evidence.py:320-324`). It still needs a priority rule.
+(`evidence.py:320-324`). The labels describe different sources of evidence.
 
 Assigning each field to one registry works for `estimated_value` (`classifier.py:1467`)
 and `reportability_status` (`classifier.py:2017`). Giving `evidence_class` exclusively to
@@ -177,7 +185,7 @@ assessment already contains the pair, the sidecar builder preserves it.
 
 ### Fail-open, preserved
 
-A missing registration or empty declaration lets the next boundary participate. An
+The classifier skips missing registrations and empty declarations. An
 exception during resolution returns `_forced_evidence_class()` with authority `evaluator`.
 
 ### Promotion safety
@@ -204,15 +212,13 @@ into a helper, extend `_scoped_function_defs` to cover it.
 
 ### Boundary cases
 
-Identical allowed declarations produce the same class. The first participating boundary
-supplies the authority. The sidecar has no separate conflict flag.
+When two boundaries declare the same allowed class, the first supplies the authority.
+The classifier never ranks the nine labels (`classifier.py:1078-1097`). The sidecar
+records no separate conflict flag.
 
 A missing entry (`self._entries.get(name)`) and a registered `""` both resolve to `""`
-(`boundary_registry.py:169-176`). Neither participates. If only one boundary declares an
-eligible class, it wins. If all abstain, `_forced_evidence_class()` applies.
-
-Priority belongs to the boundary. The nine labels have no ordering
-(`classifier.py:1078-1097`), so two equal labels never require a tiebreak.
+(`boundary_registry.py:169-176`). The classifier skips both. If no boundary supplies a
+non-default class, it uses `_forced_evidence_class()`.
 
 ## Falsification conditions
 
@@ -282,11 +288,11 @@ conflicting interpretations in `classifier.py:1160` and `docs/internal-milestone
 
 ## Phase 50 outcome (2026-08-30)
 
-**Verdict: SHIP.** None of the four conditions fired. Phase 50 implemented the amended rule.
+Phase 50 shipped the amended rule. None of the four tests blocked release.
 
 ### Falsifier 1 — an adversarial fixture obtains a boundary-declared class
 
-**Did not fire. Verdict: `ship`** (plan 50-02, Task 3). All six behavioral checks
+Plan 50-02, Task 3 returned `ship`. All six behavioral checks
 (`PromotionUnderPrecedenceTests`) and four static checks (`SignatureGuardTests`) returned
 `PASS`. Test 2 added five keys to the hostile response: `valuation_declared`,
 `evidence_declared`, `evidence_class_authority`, `boundaries`, `boundary_impl`. The record
@@ -299,7 +305,7 @@ for all ten checks.
 
 ### Falsifier 2 — the rule cannot be sited once
 
-**Did not fire.** `_evidence_class_precedence` (`classifier.py:1275`) implements the rule
+`_evidence_class_precedence` (`classifier.py:1275`) implements the rule
 once. `_validate_assessment` (`classifier.py:1548`) and `_build_job_assessment`
 (`classifier.py:2431`) resolve declarations locally, call `_evidence_class_precedence`
 (`:1756`, `:2575`) and unpack the class and authority. DECL-02's "exactly one call site"
@@ -307,7 +313,7 @@ refers to the rule, not the number of record builders.
 
 ### Falsifier 3 — a causal label becomes reachable from config
 
-**Did not fire.** Phase 50 addressed this before release. `_DECLARABLE_EVIDENCE_CLASSES`
+`_DECLARABLE_EVIDENCE_CLASSES`
 (`classifier.py:1184-1207`) limits `allowed` to six labels by subtracting three from
 `EVIDENCE_CLASSES`: `ASSOCIATIONAL`, `QUASI_EXPERIMENTAL_IMPACT` and `EXPERIMENTAL_IMPACT`.
 An assertion checks the set at import time.
@@ -319,7 +325,7 @@ classification and evaluator registrations.
 
 ### Falsifier 4 — feature-off behaviour shifts
 
-**Did not fire.** Both calls to `_evidence_class_precedence` depend on
+Both calls to `_evidence_class_precedence` depend on
 `_llm_evaluation_enabled` (`classifier.py:3753` and `:3772`). With evaluation off,
 neither resolves precedence. EGV-22 depends on that check, not the presence of
 `boundaries`. Task 1 reran `tests/test_phase46_feature_off.py` and confirmed byte-identical
@@ -333,16 +339,17 @@ OK
 
 ### Reachability and conflict determinism (DECL-04)
 
-All four fixture-declared classes reach the persisted record from their own boundary's
-configuration, proven against the real `_validate_assessment` → `_build_job_assessment`
-construction path (plan 50-03, `FixtureMatrixTests`' reachability matrix):
+`FixtureMatrixTests` (plan 50-03) passed each fixture through `_validate_assessment`
+and `_build_job_assessment`. The sidecar recorded all four classes under the respective
+configurations. These tests verify label selection. The fixtures don't check a live
+customer system.
 
-| Class | Boundary | Reachable? |
+| Recorded class | Boundary | Fixture result |
 |---|---|---|
-| `CUSTOMER_CONFIRMED` | `evidence` | YES |
-| `CUSTOMER_CONFIGURED` | `valuation` | YES |
-| `ACTIVITY_MEASURED` | `classification` | YES (added in option-b) |
-| `OUTCOME_OBSERVED` | evaluator name | YES |
+| `CUSTOMER_CONFIRMED` | `evidence` | Passed |
+| `CUSTOMER_CONFIGURED` | `valuation` | Passed |
+| `ACTIVITY_MEASURED` | `classification` | Passed (added in option-b) |
+| `OUTCOME_OBSERVED` | evaluator name | Passed |
 
 `ConflictDeterminismTests` (plan 50-03) covered all six pairs, two three-way conflicts and
 one four-way conflict. The results held across three reruns and another with the keys in
@@ -374,12 +381,12 @@ None were removed or weakened. See `.planning/phases/50-declaration-authority/50
 Phase 48 checked six references to RECON-03 (D-10). The verdicts below describe the
 code and documentation at that checkpoint, before Phase 50 changed resolution.
 
-| Site | file:line | What it asserts | Verdict | Edited? |
+| Site | Source at review | Original claim | Finding | Edited? |
 |---|---|---|---|---|
 | A | `docs/claim-distinctions-and-evidence-boundaries.md:319-333` (post-48-03; the pre-edit sweep found this paragraph at lines 319-331) | Pre-edit: "Not true today: a configured boundary's own declared class does not reach the persisted record ... This was left open rather than patched because closing it needs a cross-boundary precedence rule that no decision covers ... and because letting a boundary declaration raise a recorded class is the same mechanism as the promotion path this product structurally closed elsewhere; patching around that mechanism here would reopen it by a side door." | Phase 48 changed no runtime behavior. Lines 319-326 ("Not true today ... under-claims rather than over-claims") remained accurate. D-01 corrected the reasoning in lines 328-331 ("the same mechanism as the promotion path ... reopen it by a side door", now lines 328-333). Trusted registration and model output have different sources. | Yes. Plan 48-03 revised only the reasoning and linked here. This plan changed only `docs/evidence-class-precedence.md`. |
-| B | `boundary_registry.py:25-32` (module docstring, the `register()` contract paragraph) | "This is a DIFFERENT threat model from the one classifier._forced_evidence_class() defends ... A registration-time declaration never touches evaluator output either ... Neither pattern subsumes the other." | Agrees with D-01. | No. |
+| B | `boundary_registry.py:25-32` (module docstring, the `register()` contract paragraph) | "This is a DIFFERENT threat model from the one classifier._forced_evidence_class() defends ... A registration-time declaration never touches evaluator output either ... Neither pattern subsumes the other." | The registry and model response have separate trust rules (D-01). | No. |
 | C | `cohort_impact.py:46-60` (module docstring paragraph) | "A registered estimator's result can never be represented as individually-observed causality. The mechanism is STRUCTURAL, not a check: this registry is a separate BoundaryRegistry instance that classifier._declared_evidence_class NEVER consults ..." | At this checkpoint `_declared_evidence_class` consulted only `output_assessment`. | No. |
-| D | `evaluators.py:38-50` (module docstring paragraph) | "The validator derives evidence_class from the resolved evaluator's OWN registration-time declaration (Phase 45, D-06 AMENDED ...)" | Accurate at the checkpoint. RECON-03 corrected the deferral. | No. |
+| D | `evaluators.py:38-50` (module docstring paragraph) | "The validator derives evidence_class from the resolved evaluator's OWN registration-time declaration (Phase 45, D-06 AMENDED ...)" | The evaluator registry alone supplied the class at that checkpoint. | No. |
 | E | `evidence.py:50-66` (module docstring paragraph) | "...this module does NOT decide an implementation's evidence class. The class is DECLARED at register() time by trusted code (D-06 AMENDED, the same mechanism every other boundary in this phase uses) ..." | Here "same mechanism" refers to the `register()`/`resolve()` calls shared by Phase 45 registries. Site A equated a declaration with promotion through model output. | No. D-10 required this review to be "visible even where no edit follows". |
 | F | `docs/internal-milestones.md:187-188` (numbered list, "### Decisions worth carrying forward" closing section) | "5. Record the direction of an error. EGV-02 was deferrable precisely because it under-claims; that fact turned a would-be blocker into a documented gap." | RECON-03 left the lesson intact. D-08 recorded the correction at line 110. | No. |
 

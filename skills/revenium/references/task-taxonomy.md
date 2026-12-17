@@ -2,26 +2,18 @@
 
 ## What this is
 
-The agent stores its task labels in `${TAXONOMY_FILE}` (declared in `common.sh`,
-default `~/.hermes/state/revenium/task-taxonomy.json`). Both installers copy
-`skills/revenium/task-taxonomy.json` to `${TAXONOMY_FILE}` only if the file is missing.
-A repo clone uses the root `install.sh`. The tap uses `scripts/install.sh`
-(`hermes skills install` → `references/bootstrap.sh`). Before quick task 260817-l6o,
-only the root script seeded the file, so tap installs started with an empty vocabulary.
-The agent adds labels to `${TAXONOMY_FILE}` using the atomic write below.
+`common.sh` sets `${TAXONOMY_FILE}` to `~/.hermes/state/revenium/task-taxonomy.json` by default. Both the repository installer (`install.sh`) and the skill installer (`references/bootstrap.sh` followed by `scripts/install.sh`) copy `skills/revenium/task-taxonomy.json` only if the live file is missing.
 
-Before classifying a substantive turn, the classifier reads `${TAXONOMY_FILE}` as a
-recency-ordered reference list. The classifier mints a specific descriptive label by default;
-existing labels are reused only when they describe the SAME specific work (per the 2026-05-14
-prompt rewrite, quick task 260514-nfb).
+The classifier reads recent labels first. Reuse a label only for the same specific work.
 
 ## Schema
 
-The taxonomy file is a JSON object with a single top-level key, `labels`. Its value is an object
-mapping label names to per-label descriptors. Each descriptor has exactly two keys:
+The `labels` object maps each name to its description and examples. Use these fields for curated entries:
 
-- `description`: a short string (at most 25 words) describing when to use this label
-- `examples`: an array of exactly two short example phrases
+- `description`: describe when to use the label in at most 25 words.
+- `examples`: supply two short phrases.
+
+The live file can also contain `last_seen_at`. The plugin starts new labels with `description: null` and an empty `examples` array.
 
 ```json
 {
@@ -39,8 +31,7 @@ mapping label names to per-label descriptors. Each descriptor has exactly two ke
 
 ## Label normalization rules
 
-Labels are lowercase, snake_case strings. The following rules apply to every label key, whether
-seeded or minted:
+Use lowercase snake_case for seed and runtime labels:
 
 - All characters must be lowercase ASCII letters, digits or underscores.
 - The label must start with a lowercase letter.
@@ -57,8 +48,7 @@ lowercasing all characters before applying the regex check.
 
 ## Blocklist
 
-The following trivial labels are rejected by the cron pipeline. The agent must never use them
-as a `task_type` value, even if the session turn resembles an acknowledgment or greeting:
+Never use these labels as `task_type`, even for an acknowledgment or greeting:
 
 - `ack`
 - `acknowledgment`
@@ -71,34 +61,19 @@ The blocklist is a closed set for v1. Adding entries requires a release.
 
 ## Mint policy
 
-Before each substantive turn, the classifier reads `${TAXONOMY_FILE}` and mints a label
-that describes the work in 2-4 words joined by underscores. The prompt omits examples
-because the classifier copied them onto unrelated work in 20% of classifications.
-Removing them also produced more specific labels (quick task 260815-r39). Reuse a label
-only for the same specific work. "Close enough" reuse fragmented the taxonomy
-(quick task 260514-nfb).
+Describe the work in two to four words joined by underscores. The prompt omits examples because the classifier copied example labels onto unrelated work in 20% of classifications in the original review (quick task 260815-r39).
 
-When uncertain whether to mint or reuse, mint a new specific label rather than using
-a catch-all. Catch-alls to avoid when a more specific label fits: `generation`, `analysis`,
-`review`, `task`.
+"Close enough" is not a match. If in doubt, create a specific label. Avoid `generation`, `analysis`, `review` and `task` when you can name the work.
 
-Do not add these four labels back to the seed. The 2026-05-12 seed assumed a closed
-set ("pick the best-fitting label"). The 2026-05-14 prompt switched to minting first,
-but the original seed still offered the catch-alls the prompt told the classifier to avoid.
+Do not restore these four labels to the seed. They date to the closed set ("pick the best-fitting label") that the May 14, 2026 prompt replaced.
 
-Minting process: choose a snake_case name matching the regex above; the classifier plugin
-persists the new entry to `${TAXONOMY_FILE}` automatically via the atomic write pattern below
-before the marker is written.
+After writing the marker pair, the plugin tries to add the label or update `last_seen_at`. It never adds `unclassified`. Lock contention or an I/O error can leave a marker without a taxonomy update.
 
 ## Atomic write pattern
 
-For taxonomy updates, write a temporary file and use `os.rename` with `fcntl.flock`.
-On POSIX, `os.rename` replaces the file atomically. Readers see either the old file
-or the new one, never a partial write.
+On POSIX, readers see the old or new file when you replace it atomically. Use `fcntl.flock` to coordinate writers.
 
-The temp file must be created in the same directory as the target taxonomy file. `os.rename` is
-only atomic when source and destination are on the same filesystem. Never write the temp file
-to `/tmp` or another directory that may be on a different filesystem.
+Create the temporary file in the target directory. Never use `/tmp` or another filesystem. This `os.rename` example illustrates replacement for a single writer:
 
 ```python
 import fcntl, json, os, tempfile
@@ -128,18 +103,13 @@ def mint_label(taxonomy_path, name, description, examples):
     return name
 ```
 
-The `fcntl.flock(LOCK_EX)` call is advisory. It prevents two concurrent agent processes from
-both attempting to mint the same label at the same moment. A non-cooperating reader (such as
-the cron pipeline) is not blocked by this lock; the reader sees a consistent file state
-because `os.rename` provides the atomicity.
+`fcntl.flock(LOCK_EX)` is advisory. A lock on the original file does not protect its replacement. For concurrent updates, follow the plugin: lock `${TAXONOMY_FILE}.lock` before reading, hold it through `os.replace` and skip the update if the nonblocking lock fails.
 
 ## Label catalog
 
 ### research
 
-Use `research` when the turn's primary activity is information gathering: reading documentation,
-exploring the codebase to understand how something works or searching the web to learn before
-taking action. The turn primarily returns knowledge rather than an artifact.
+Use `research` to answer a question by reading documentation, tracing code or searching the web.
 
 Examples: "find all usages of X", "what does this API return"
 
@@ -167,8 +137,7 @@ what you built (e.g. `webhook_handler_impl`).
 
 ### planning
 
-Use `planning` when the turn produces a plan, roadmap, design document or task breakdown. The
-output is a structured description of future work, not the work itself.
+Use `planning` for a plan, roadmap, design document or task breakdown.
 
 Examples: "break this into subtasks", "design the schema for X"
 
@@ -182,6 +151,4 @@ the cause and fixes it.
 
 Examples: "this test fails intermittently", "fix this error"
 
-If the turn identifies the cause without fixing it, mint a specific label for
-the diagnosis (e.g. `race_condition_diagnosis`). If the turn produces a new feature rather than
-correcting a defect, mint a specific label naming the feature.
+If you identify the cause without fixing it, name the diagnosis (e.g. `race_condition_diagnosis`). For a new feature, name the feature.

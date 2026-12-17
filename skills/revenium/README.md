@@ -1,26 +1,25 @@
 # Revenium for Hermes Agent
 
-When Hermes spends six turns and two subagents fixing a test, your provider bill shows the tokens but not the job. This plugin names each session's task and job, reports the usage to [Revenium](https://www.revenium.ai) and can block tool calls when a Revenium budget rule halts.
+If Hermes retries a build four times before a test passes, what did the fix cost? [Revenium](https://www.revenium.ai) groups the calls it can attribute to the job, including failed attempts. You can also set a budget for unattended work.
 
-It's a [Revenium Labs](https://github.com/revenium/.github/blob/main/LABS.md) beta with best-effort support.
+This [Revenium Labs](https://github.com/revenium/.github/blob/main/LABS.md) beta has best-effort support.
 
 ## What you get
 
+All six switches default to off on a fresh install. If you already use the skill, [check which settings apply](#with-the-skill-install).
+
 | Capability | Needs a Revenium account | Leaves this machine |
 |---|---|---|
-| Record usage locally | No | No |
-| Classify tasks and jobs | No | Session excerpts go to your own model provider |
-| Report to Revenium | Yes | Usage records go to Revenium |
-| Enforce budgets | Yes | Budget rules are read from Revenium |
-| Estimate job value (experimental) | Yes, to see the result | Transcript excerpts go to your model provider. Also needs `llmOutcomeEvaluation.enabled` in `config.json` |
-
-Everything is off after install. Hermes loads the plugin, and nothing is recorded, sent or blocked until you switch a capability on.
-
-Reporting and budgets run the same scripts as the [skill install](https://github.com/revenium/hermes-revenium/blob/main/README.md). They need `bash`, `python3`, `sqlite3` and the [revenium CLI](https://github.com/revenium/revenium-cli) on the `PATH` Hermes sees. On macOS: `brew install revenium/tap/revenium`.
+| Record usage locally | No | Nothing from this switch alone |
+| Classify tasks and jobs | No | Session excerpts go to your model provider |
+| Report to Revenium | Yes | Usage, including earlier token counts, job outcomes and tool events |
+| Identify subscribers | Yes | Slack member IDs, email addresses or webhook names when reporting is on |
+| Enforce budgets | Yes | The CLI queries Revenium for budget rules and enforcement events |
+| Estimate job value (experimental) | Only to report the result | Your model provider receives excerpts. Also requires `llmOutcomeEvaluation.enabled` in `config.json` |
 
 ## Install
 
-The plugin isn't in the Hermes catalog yet. These are the commands once it is:
+The [skill installer](https://github.com/revenium/hermes-revenium/blob/main/README.md) is available now. Once Hermes lists the plugin, use these commands with Hermes 0.21.5 or later:
 
 ```bash
 hermes plugins install revenium
@@ -28,67 +27,69 @@ hermes plugins enable revenium
 hermes plugins config revenium
 ```
 
-`hermes plugins config` lists each switch with what it sends. The Desktop shows the same settings under Plugins. Turn on what you want, then add your API key, Team ID, Tenant ID and User ID from [app.revenium.ai](https://app.revenium.ai/connections) if you're reporting or enforcing budgets. The API key goes to Hermes' secret store, not `config.yaml`. Leave the API URL empty unless you report to another environment. If you set it, include the `/profitstream` path, for example `https://api.revenium.ai/profitstream`. Without that path every call fails with "Resource not found", and `hermes revenium status` warns you.
+For reporting or budgets, put `bash`, `python3`, `sqlite3` and the [Revenium CLI](https://github.com/revenium/revenium-cli) on the gateway's `PATH`. On macOS, install the CLI with `brew install revenium/tap/revenium`.
 
-Restart the gateway or your Hermes session so the plugin loads.
+Enter your [API key](https://app.revenium.ai/connections), Team ID, Tenant ID and User ID in the plugin settings. Hermes stores the key in the profile's `.env`. Leave the API URL blank to use the CLI default. An override needs the full path, for example `https://api.revenium.ai/profitstream`. A missing `/profitstream` can cause "Resource not found" errors.
+
+Review [what leaves this machine](#what-leaves-this-machine) before enabling reporting. Restart the gateway or session to load the plugin.
 
 ## Check it
 
-Run a task, then:
+Run a task in the profile you configured, then run:
 
 ```bash
 hermes revenium status
 ```
 
-It shows which switches will apply, which credentials and tools are missing, who owns each part when the skill is also installed and when the reporting script last ran. A change you made in settings that has not reached `consent.json` yet is flagged. It never prints credential values and never writes anything. `--json` gives the same report for scripts.
-
-The plugin adds three actions to `hermes revenium`:
-
 | Action | What it does |
 |---|---|
-| `status` | The report above. |
-| `consent adopt` | Copies a skill installer's consent into the plugin settings. See [With the skill install](#with-the-skill-install). |
-| `budgets` | Creates the budget rules with the plugin's credentials. See [Budgets](#budgets). |
+| `status` | Shows consent, hook ownership and the last worker run. Flags missing credentials or tools. Use `--json` for scripts. |
+| `consent adopt` | Copies the [installer's consent](#with-the-skill-install) into plugin settings. |
+| `budgets` | [Sets up rules](#budgets) using this profile's credentials. |
 
-`hermes plugins validate` reports `register_cli_command` as skipped under `plugins.isolation: host`, so these actions are missing there. The scripts do the same work. `bash ~/.hermes/plugins/revenium/scripts/consent.sh status` and `state/revenium/plugin-runtime.json` replace `status`. For budgets, export the four `REVENIUM_*` credentials and run `scripts/setup-guardrails.sh`. Consent then stays with whoever wrote `consent.json`.
+A marker in `state/revenium/markers/<session>.jsonl` confirms local classification. To verify delivery, look for the matching transaction in Revenium after the next reporting cycle.
 
-A classified session writes `state/revenium/markers/<session>.jsonl` under your Hermes home. After the next reporting run, the session appears in Revenium with its task type and job.
+If `plugins.isolation: host` leaves these commands unavailable, check `state/revenium/plugin-runtime.json` and run `bash ~/.hermes/plugins/revenium/scripts/consent.sh status` for the default profile. For budget setup, export `REVENIUM_API_KEY`, `REVENIUM_TEAM_ID`, `REVENIUM_TENANT_ID` and `REVENIUM_OWNER_ID` and run the plugin's `scripts/setup-guardrails.sh`.
 
 ## How reporting runs
 
-The skill install schedules `scripts/cron.sh` with crontab. A plugin can't edit your crontab, so this plugin runs the same script once a minute from a background thread inside the Hermes gateway. A profile's thread starts a few seconds after that profile handles a turn. Each tick reads that profile's own settings and secrets, so credentials you add while the gateway is idle apply on the next tick, and passes them to the revenium CLI as environment variables. After a gateway restart, a profile's reporting starts once it handles a turn.
+After the first hook in a profile, a background thread checks once a minute whether to run `scripts/cron.sh`. The worker needs reporting or budgets enabled and complete credentials. It reads `state.db` for usage and passes credentials to the CLI through the environment. The CLI can read defaults from `~/.config/revenium/config.yaml`.
 
-Plugins run inside the gateway daemon that `hermes chat` attaches to. A one-shot `hermes chat -Q -q` starts a gateway that idles out after 600 seconds, so reporting continues for about ten minutes after the last chat and a budget halt is detected on those runs too. Anything left over is reported the next time a gateway runs, because the reporter works from Hermes' cumulative totals and its own ledgers. If you need reporting while Hermes is closed, use the skill install's crontab instead. With both installed, the crontab keeps the pipeline and the plugin stands down.
+When the gateway stops, so does the worker. The next run can pick up retained records and changes in Hermes' cumulative totals. If you need reporting while Hermes is closed, use the skill's crontab.
 
 ## Budgets
 
-With budgets on, the plugin reads your rules each minute. While a rule is halted, it blocks the next tool call and tells the model to stop. A call already running finishes. Spend can pass the limit between checks. If the budget snapshot is missing or unreadable, tool calls are allowed.
-
-Rules must exist in Revenium before anything can block. Create them with the plugin's credentials:
+Turn on `enforce_budgets` before relying on a rule. This command requests a monthly limit of 50 and enables autonomous mode after setup succeeds:
 
 ```bash
 hermes revenium budgets --hard-limit 50 --period MONTHLY --autonomous
 ```
 
-`--period` is DAILY, WEEKLY, MONTHLY or QUARTERLY. Add `--shadow-mode` to watch the rules without blocking. `--interactive` asks for the limits instead, and also asks for the halt notification channel and target.
+`--period` accepts `DAILY`, `WEEKLY`, `MONTHLY` or `QUARTERLY`. Setup can reuse an existing rule. `--shadow-mode` applies to rules you create, so check the mode of any reused rule. Cancelling `--interactive` at the existing-rule prompt leaves `autonomousMode` unchanged.
 
-Blocking needs `autonomousMode: true` in `state/revenium/config.json`, which `--autonomous` sets once the rules exist. Halt notifications need `notifyChannel` and `notifyTarget` in the same file. The halt message names the clear-halt script at its real path, for example `bash ~/.hermes/plugins/revenium/scripts/clear-halt.sh`. Run that script to clear a halt.
+In autonomous mode, the next tool call after a recorded halt is blocked. The hook tells the model to stop. Work in progress can finish and spend can exceed the limit between checks. If the snapshot is missing or unreadable, tool calls proceed.
+
+Set `notifyChannel` and `notifyTarget` in `state/revenium/config.json` to send a message through Hermes on a new halt. This can incur a model charge. To clear a halt, use the script path in the halt message, for example `bash ~/.hermes/plugins/revenium/scripts/clear-halt.sh`.
 
 ## What leaves this machine
 
-Classification sends excerpts of up to about 6,000 characters to the model provider Hermes already uses, through Hermes' own model client. The plugin never sees that provider's credentials. Your provider bills these calls.
+Your model provider bills classification and value estimation separately from the work itself. Job classification can send about 6,000 characters of session text per excerpt. An estimate of a successful job's value doesn't establish savings.
 
-Reporting sends token counts, models, session titles, task labels, job names, failure reasons, tool names and errors, the agent name and subscriber identifiers to Revenium. Session titles, job names, failure reasons and tool errors can quote your work. Full prompts and responses are not sent. The first time you switch reporting on, it also sends the token usage Hermes recorded before you consented and while the plugin was disabled, because the reporter works from cumulative totals. [Subscriber attribution](https://github.com/revenium/hermes-revenium/blob/main/docs/subscriber-attribution.md) explains how to turn identifiers off.
+Reporting can include token usage from **before you opted in and while reporting was off**. Revenium receives model and agent names, token counts, task labels, job outcomes and tool events. The reporter doesn't upload full transcripts, but session titles, job names, failure reasons and tool errors can quote your work.
 
-Local records stay under `state/revenium/` in each profile's Hermes home. Removing the plugin leaves them, so a reinstall doesn't report anything twice. [Privacy and consent](https://github.com/revenium/hermes-revenium/blob/main/docs/privacy.md) covers retention, revocation and deletion.
+[Subscriber attribution](https://github.com/revenium/hermes-revenium/blob/main/docs/subscriber-attribution.md) requires separate consent. Email addresses go to Revenium in plaintext unless you set `subscriberEmailMode` to `obfuscated`.
+
+Removing the plugin leaves local records under `state/revenium/`. See [privacy and consent](https://github.com/revenium/hermes-revenium/blob/main/docs/privacy.md) for retention and deletion.
 
 ## Profiles
 
-Each profile has its own settings, credentials, consent and state. A multiplexed gateway runs one reporting thread per profile that has handled a turn.
+Each profile has its own settings, credentials and state. On a shared gateway, each profile starts its own worker after its first hook. The plugin reads consent on each callback. Once Hermes exposes a change, the next callback uses it.
 
 ## With the skill install
 
-If the skill installer already set this machine up, the parts it installed keep their jobs. Its `revenium-classifier` plugin keeps classifying, its shell hooks keep enforcing and its crontab keeps reporting. The consent you gave the installer stays in force, and the plugin's consent settings are ignored, until you run `hermes revenium consent adopt`. That copies the installer's answers into the plugin settings without changing any of them. From then on `consent.sh set` refuses and points you to `hermes plugins config revenium`. To hand consent back to the installer, pass `--force-installer` to `consent.sh` or to `install.sh`. [Upgrading](https://github.com/revenium/hermes-revenium/blob/main/docs/upgrading.md) explains how to move from one to the other.
+The plugin checks `config.yaml` and shell hook approvals before deferring to a matching skill hook. A comment mentioning a script doesn't count. An enabled `revenium-classifier` handles classification. A recent crontab heartbeat keeps the plugin from running the same reporting job.
+
+The installer's consent remains in force until you run `hermes revenium consent adopt`. This copies the six settings without changing your answers. To return control to the installer, use `--force-installer` with `consent.sh` or `install.sh`. See [upgrading](https://github.com/revenium/hermes-revenium/blob/main/docs/upgrading.md).
 
 ## More
 

@@ -2,15 +2,15 @@
 
 [← Documentation index](README.md)
 
-Installing the plugin, hooks and cron under `~/.hermes/` meters only the default
-profile. Each named profile needs its own installation under
-`~/.hermes/profiles/<name>/`. Choose all profiles or list the ones to meter:
+A skill install under `~/.hermes/` meters only the default profile. Each named profile needs a classifier, hooks and a cron entry targeting `~/.hermes/profiles/<name>/`. Install for every profile or name the ones to meter:
 
 ```bash
 bash ~/.hermes/skills/revenium/scripts/install.sh --all-profiles
 # or specific profiles:
 bash ~/.hermes/skills/revenium/scripts/install.sh --profile gtm --profile qa
 ```
+
+The installer checks consent separately for each profile. For unattended installs, supply `--grant` and `--deny` for unanswered permissions. The same flags apply to every selected profile. Run the installer separately if the answers differ.
 
 Revenium separates spend by AGENT. `REVENIUM_AGENT_NAME` defaults to `Hermes-<profile>`
 for named profiles and `Hermes` for the default profile.
@@ -25,10 +25,7 @@ The crontab marker `# hermes-revenium-metering-<profile>` keeps a new installati
 overwriting another profile's entry. The installer reconciles entries left by a
 `~/.hermes` reset. `uninstall-cron.sh` removes every profile's entry.
 
-Headless gateways never display the hook approval prompt. Fleet installs run
-`install-hooks.sh --auto-accept` to set `hooks_auto_accept: true` so the hooks can run.
-For a shadow or metering-only profile, use `install-hooks.sh --metering-only` to
-register only the observer.
+Headless gateways never display the hook approval prompt. Fleet installs run `install-hooks.sh --auto-accept`. This sets `hooks_auto_accept: true` for the entire profile, so review its other shell hooks first. For tool capture alone, `install-hooks.sh --metering-only` registers only `post_tool_call`. Hook approval does not replace consent.
 
 Set `REVENIUM_SQUAD_NAME` to group completions across profiles under one SQUAD without
 changing each profile's AGENT. See *Squad grouping across the fleet* in
@@ -61,18 +58,15 @@ processes.
 
 ### "Registered" is not "loaded"
 
-`plugin-status.sh` checks registration in `config.yaml`. Look for new markers from the
-profile to confirm that the running process loaded the classifier.
+`plugin-status.sh` checks registration in `config.yaml`. With `classifyTasks` on, look for new markers after a turn to confirm that the running process loaded the classifier.
 
 ### Upgrades must name the profiles again
 
-The skill tree is shared, but the classifier is copied per profile, so an upgrade that
-omits the flag leaves every profile on the old plugin. See [Upgrading](upgrading.md).
+All profiles share the skill tree. Each profile you omit keeps its old classifier. See [Upgrading](upgrading.md).
 
 ### Fleet mode never prompts, so it skips guardrail creation
 
-Pass both `--hard-limit` and `--period` to create budget rules. Otherwise the installer
-sets up metering and reports at the end that it skipped rule creation.
+The parent installer can prompt for consent and credentials. The per-profile installer skips guardrail creation unless you pass both `--hard-limit` and `--period`. It leaves existing `ruleIds` alone. Enable `enforceBudgets` separately for each profile that should check its rules.
 
 ### Dashboards must filter on the per-profile agent
 
@@ -93,10 +87,9 @@ check the last section for its ledger size and last cron run.
 
 ## Deployment modes
 
-You can run one process per profile or share a gateway
-(`gateway.multiplex_profiles: true`). With a shared gateway, the classifier resolves the home, `state.db` and markers
-for each session. It checks the session's `profile_name` first and falls back to the
-`agent:<profile>:…` namespace when the lookup gives no answer.
+You can run one process per profile or share a gateway (`gateway.multiplex_profiles: true`). With a shared gateway, the classifier uses the session's `profile_name` to find its home, `state.db` and markers. It falls back to the `agent:<profile>:…` namespace if the lookup gives no answer.
+
+If you use the `revenium` plugin instead of cron, the first hook for each profile starts its own scheduler in that process. It skips a run if it cannot verify the profile context. Check `hermes revenium status` in the affected profile.
 
 Set `REVENIUM_CRON_SETTLE_SECONDS` (default 600s) above the longest time job inference
 can take. Once you report a completion without a job marker, you can't link it later.

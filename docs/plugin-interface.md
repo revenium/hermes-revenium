@@ -2,6 +2,9 @@
 
 [← Documentation index](README.md)
 
+This probe tested the Hermes hook API, not the installation requirements for the
+native `revenium` plugin. That plugin requires Hermes 0.21.5 or later.
+
 Hermes v0.20.1 (2026.8.13) rendered a prompt section once per session but emitted
 `post_api_request` for each main-loop API call. That distinction determines where
 we check halt state and which payload `api_event_spool.py` parses.
@@ -14,10 +17,10 @@ before using these findings. The v0.20.0 installation we checked lacked these AP
 
 | ID | Finding | Status |
 |---|---|---|
-| E1 | Registered prompt sections cannot carry live halt state: they freeze at session start | Enforcement constraint. Do not move live state into a prompt section. |
-| E2 | `post_api_request` is a complete real-time metering event, with a natural idempotency key | Shipped. The basis for event-driven metering in v1.5. |
-| E3 | `ctx.state` and an out-of-process cron can safely share state under `fcntl` | Depends on a private namespace algorithm |
-| E4 | `exit 2` and `fail_closed` both work in the hook dispatcher | `fail_closed` changes when hook errors block work |
+| E1 | Hermes rendered the prompt section once per session. | Check halt state in `pre_llm_call`. |
+| E2 | `post_api_request` includes usage and an `api_request_id` for each main-loop call. | The v1.5 event reporter uses that ID to skip duplicates. |
+| E3 | Cron and `ctx.state` preserved each other's writes under `fcntl`. | Computing the path depends on a private namespace algorithm. |
+| E4 | The dispatcher blocked on `exit 2` and on a crash with `fail_closed: true`. | The default allowed the call after a crash. |
 
 ---
 
@@ -37,7 +40,7 @@ forcing a second main-loop LLM call within the same session.
 | `section_render` | fired exactly once (`call_no=1`) |
 | halt flipped to `true` | after render, before turn 2 |
 | Main-loop call 1 system prompt | `halted=False` |
-| Main-loop call 2 system prompt (same session) | `halted=False` ← stale |
+| Main-loop call 2 system prompt (same session) | `halted=False` (stale) |
 
 Hermes reused the section byte-for-byte after compression and on resume in a
 fresh process. That works for a standing instruction. It also means the second
@@ -54,17 +57,17 @@ Only the main loop received the section. The title generation call did not.
 
 The CLI and cron probes exercised the same hooks:
 
-| Surface | Result |
+| Caller | Result |
 |---|---|
 | CLI query (`-z`) | `on_session_start`, `pre`/`post_llm_call`, `pre`/`post_tool_call`, `pre`/`post_api_request`, `on_session_end` all fire |
-| Cron (`hermes cron run`) | identical full lifecycle, including `on_session_end`; session id shaped `cron_<job>_<ts>` |
+| Cron (`hermes cron run`) | Same hooks as the CLI, including `on_session_end`. Session IDs follow `cron_<job>_<ts>` |
 | Gateway | verified separately in the v1.5 shadow run |
 
 `pre`/`post_llm_call` fire once per turn; `pre`/`post_api_request` fire once
 per API call (2 calls in the tool-call session). Metering depends on that distinction.
 
-**Captured `post_api_request` payload** (real, from the probe; identifiers
-replaced with their shapes):
+The probe captured this `post_api_request` payload. Placeholders preserve the
+format of the original identifiers:
 
 ```json
 {
@@ -105,8 +108,8 @@ subagent_start / subagent_stop
 ```
 
 Keep both `on_session_end` and `on_session_finalize`. Langfuse routes both to one
-handler. This skill's Phase 29 hooks use separate handlers that call the same
-classifier. Don't "simplify" the pair by dropping either hook.
+handler. The Revenium classifier uses separate handlers for shutdown and session
+end so either event can trigger classification. Don't "simplify" the pair by dropping either hook.
 
 On gateway turns, `response` can be a sanitized dict without a `.usage` attribute.
 Langfuse documents why checking only `getattr(response, "usage")` silently loses
@@ -135,7 +138,7 @@ the same `fcntl` lock. A session then called `ctx.state.set()` in process.
 |---|---|
 | Derived namespace independently | exact match |
 | Out-of-process read-modify-write under `fcntl` | succeeded; in-process marker preserved |
-| In-process `set()` afterwards | out-of-process writes survived: no clobber |
+| In-process `set()` afterwards | Preserved the standalone script's changes |
 
 Cron could share `ctx.state` if it derived the same namespace, locked
 `.state.json.lock` with `fcntl` and wrote atomically. But `_portable_skill_namespace`
@@ -164,12 +167,15 @@ where nobody installed cron.
 ## Dead ends — do not chase
 
 - `PluginContext` has no `ctx.cron`. The upstream tracker mentioned it but the
-  shipping PR says "Excludes cron". `ctx.spawn_task` runs under supervision only
-  while Hermes runs. The crontab installer schedules work even when Hermes is down.
-- Consent covers LLM and tool overrides (`tools.override`, `llm.provider_override`,
+  shipping PR says "Excludes cron". `ctx.spawn_task` runs only while Hermes runs.
+  The native `revenium` plugin uses a daemon thread with the same lifetime
+  constraint. The skill installer uses the system crontab so reporting can
+  continue after Hermes exits.
+- Hermes capability grants in this probe covered LLM and tool overrides (`tools.override`, `llm.provider_override`,
   `llm.model_override`, `llm.agent_id_override`, `llm.profile_override`,
-  `llm.task_override`). None covers the filesystem, subprocess or `os.environ`
-  access behind the DANGEROUS verdict. Enabling the probe non-interactively left
+  `llm.task_override`). None covered the filesystem, subprocess or `os.environ`
+  access that triggered the DANGEROUS verdict. These grants are separate
+  from Revenium's recording and reporting permissions. Enabling the probe non-interactively left
   the capability ungranted as documented.
 
 ## Corrections
@@ -200,13 +206,11 @@ separate pass, even when the event reporter handles main-loop completions.
 
 ## Verified against
 
-Date: 2026-08-13; corrections applied 2026-08-15. Method: a throwaway probe plugin
-on a dedicated test VM running Hermes v0.20.1, driven against a local
-OpenAI-compatible mock so that no model spend and no production data were involved.
+The probe ran on a dedicated Hermes v0.20.1 test VM on 2026-08-13. We corrected
+the gateway finding on 2026-08-15.
 `VALID_HOOKS` listed 37 hooks. `PluginContext` exposed `register_system_prompt_section`, `state`, `get_config`/`set_config`,
 `spawn_task`, `subagent_lifecycle`, `platform_actions`, `emit`/`subscribe` and
 `on_unload`.
 
-Host addresses, probe file paths, service unit names and individual session
-identifiers are omitted; identifier *shapes* are retained where a
-future implementation depends on them. The local v0.20.0 development host lacked these APIs.
+The examples omit host addresses, probe paths, service unit names and session IDs
+but preserve the identifier formats the reporter parses.

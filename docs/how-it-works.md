@@ -2,17 +2,24 @@
 
 [← Documentation index](README.md)
 
-Hermes checks guardrails locally. Once a minute, cron sends usage to Revenium and
-refreshes `guardrail-status.json`. The hooks and cron exchange files under
-`~/.hermes/state/revenium/` rather than calling each other.
+Hermes checks the last local budget snapshot before a tool call. Once a minute,
+`cron.sh` runs the reporting and budget checks you've enabled. The worker and
+hooks exchange files under `~/.hermes/state/revenium/`.
 
-Hermes loads the Python `revenium-classifier` plugin from `~/.hermes/plugins/`.
-Its four hooks classify sessions, write markers and spool API events. The classifier
-can call the configured LLM provider. Only cron contacts Revenium during metering.
+The skill installer schedules the worker in your crontab. Hermes loads
+`revenium-classifier` from `~/.hermes/plugins/` and runs three shell hooks from
+`config.yaml` after approval. `SKILL.md` gives the agent a fallback halt check.
 
-Three shell hooks in `config.yaml` enforce guardrails and capture tool calls.
-`SKILL.md` provides a fallback halt check. Hermes can keep running without
-classification or enforcement if the plugin or hooks are missing.
+The native `revenium` plugin calls the same scripts from inside Hermes. Its worker
+needs a hook to establish the profile's settings and stops when Hermes exits.
+If the profile already has a metering crontab entry, the plugin leaves reporting
+to cron. It defers an individual hook to an existing Revenium shell hook only
+when Hermes has approved the command and the entry has no matcher.
+
+The plugin checks its consent settings on each hook, so revoking permission
+takes effect on the next hook even if credentials are cached. If the installer
+wrote `consent.json`, its decisions stand until you explicitly transfer control
+with `hermes revenium consent adopt`.
 
 See [What's actually installed](../README.md#whats-actually-installed) for the
 components and the files they use (`config.json`, markers, ledgers and the task,
@@ -54,7 +61,12 @@ Once a task marker exists, `_session_already_classified` prevents another task
 classification. An invalid label produces an `unclassified` marker. A failed label
 call writes no marker and skips job inference so the next hook can retry. After
 two failures in the same process, the session-end hooks stop withholding the ready
-file. Cron can also report a markerless session once the settle window expires.
+file. The settle window normally lets cron report a session without markers after
+600 seconds. If the classifier is healthy and the session still shows recent
+activity, `hermes-report.sh` can wait up to `REVENIUM_UNCLASSIFIED_MAX_HOLD_SECONDS`
+(default `7200`, `0` disables the extra wait) for the first classification.
+That gives the classifier time to link the turn to its job. Budget checks can't count the
+held usage until the reporter sends it.
 
 ## Event-driven metering (the v1.5 path)
 
@@ -65,10 +77,10 @@ spool without a network call, LLM call or database read. In live mode,
 
 | Variable | Default | Effect |
 |---|---|---|
-| `REVENIUM_EVENT_METERING_MODE` | `shadow` | `shadow` computes rows without shipping; `live` ships them. |
+| `REVENIUM_EVENT_METERING_MODE` | `shadow` | `shadow` compares usage locally. `live` sends eligible rows to Revenium. |
 | `REVENIUM_LEGACY_COMPLETIONS` | `enabled` | `enabled` keeps the delta reporter billing; `disabled` requests a stop once the profile drains. |
 
-Setting `MODE=live` alone leaves both reporters competing to claim new sessions. Set
+Setting `REVENIUM_EVENT_METERING_MODE=live` alone lets either reporter claim a new session. Set
 `REVENIUM_LEGACY_COMPLETIONS=disabled` after enabling live mode. [Event
 metering](event-metering.md) explains how ownership affects billing.
 
@@ -115,16 +127,16 @@ Auxiliary rows carry the session's `--agent`, so default `AGENT:IS:` rules inclu
 may differ from the main loop. `TASK_TYPE` rules must explicitly include the `aux_*`
 labels.
 
-Whether Revenium's server-side guardrail counter advances for an auxiliary row has not
-yet been verified against a live tenant.
+The rule filters match these fields. The local checks don't establish whether an auxiliary row advances
+the server-side guardrail counter on a live tenant.
 
-See [Auxiliary usage migration](migration-auxiliary-usage.md) for the measured step-up,
-the re-runnable sizing SQL and the off switch.
+See [Auxiliary usage migration](migration-auxiliary-usage.md) for the measured increase,
+SQL to estimate your own usage and instructions for disabling auxiliary reporting.
 
 ## Agentic job tracking
 
 The reporter creates jobs with `revenium jobs create` and records each business
-outcome once with `revenium jobs outcome`. Outcomes are immutable. The reporter
+outcome once with `revenium jobs outcome`. The original outcome is immutable. An operator correction adds a revision. The reporter
 checks `~/.hermes/state/revenium/revenium-jobs.ledger` to avoid resending them.
 `--agentic-job-id` links AI transactions to the job.
 
@@ -137,8 +149,7 @@ in the name as space permits (`Scan X (also: Update the radar skill)`).
 Only the main goal determines status, even on later checks. An unconfirmed side
 task used to leave completed work `CANCELLED` and unevaluated.
 
-If a subagent is still running, for example, the classifier may not know how the
-job ended. It records `CANCELLED` and checks the updated transcript on later root
+If a subagent is still running, the classifier may not know how the job ended. It records `CANCELLED` and checks the updated transcript on later root
 session turns. One status-only model call checks up to eight eligible jobs per
 hook, rotating through larger sets. The classifier never rechecks `SUCCESS`,
 `FAILED` or a guardrail halt.
@@ -210,16 +221,15 @@ sentence also stays local. The reporter builds the `basis` group from an explici
 list of scalar fields. It reads the older `MODEL_ESTIMATED_DEMO` label as
 `MODEL_ESTIMATED` and sends only the new label.
 
-**Key inventory.** Three groups of keys can appear in the object. Paths below are dotted:
-`basis.role` is the `role` key inside `basis`.
+When the object exceeds the size limit, the reporter drops fields by group.
+In the lists below, `basis.role` means the `role` key inside `basis`.
 
 - **Base keys**: `schema_version`, `source` (the deployment source), `failure_reason` (a
   `FAILED` arc's short cause or the fixed reporter-written reason on an undetermined
   `CANCELLED` arc), `outcome_basis` (`undetermined`, on that same `CANCELLED` arc), `corrected`
   (present only on an operator correction) and `metadata_truncated` (present only when the
-  byte ceiling removed something). These are base metering and are never dropped. The
-  operator correction verb, `jobs outcome-update`, ships the same vocabulary from
-  `correct-assessment.sh`: `schema_version`, `corrected`, `correction_sequence`, `value`
+  byte ceiling removed something). The reporter keeps these fields.
+  For corrections, `correct-assessment.sh` sends `jobs outcome-update` with `schema_version`, `corrected`, `correction_sequence`, `value`
   (`reported`, `currency`, `attribution`), `basis.mechanism` and a `prior` group. It has no
   byte ceiling or `metadata_truncated`. See [Value and ROI](value-and-roi.md).
 - **The value family**: `value`, `value.attribution`, `basis.role`, `basis.hours_saved`,
@@ -227,18 +237,13 @@ list of scalar fields. It reads the older `MODEL_ESTIMATED_DEMO` label as
   It also removes the inferred role, the only evaluator prose sent, along with the other
   assumptions.
 - **The provenance family**: `basis.evidence`, `basis.mechanism`, `basis.confidence`,
-  `basis.study`, `estimator`, `session`, `status` and `correction_sequence`. Who or what
-  produced the estimate, whether it was reportable and where it was configured to run.
+  `basis.study`, `estimator`, `session`, `status` and `correction_sequence`. These identify the
+  estimator, its configured destination and whether the estimate qualified for reporting.
 
-**A byte ceiling is enforced once, in the reporter, at emit.** The ceiling is 4096 bytes
-and is pinned by test to `_METADATA_CEILING_BYTES` in
-`skills/revenium/scripts/hermes-report.sh`.
+**A byte ceiling is enforced once, in the reporter, at emit.** `skills/revenium/scripts/hermes-report.sh` sets `_METADATA_CEILING_BYTES` to 4096 bytes.
 
-The ceiling is a defensive choice, not a measured server bound: no observed
-Revenium server-side `--metadata` limit establishes it. The ASCII baseline for
-the whole Phase 42-45 field set (every provenance, value and cost key this
-envelope can emit) measures under 1,000 bytes, below the 4096-byte ceiling.
-That measurement describes this skill's output, not a documented Revenium limit.
+The full ASCII example from Phases 42-45
+measured under 1,000 bytes. Neither figure establishes a Revenium server limit.
 
 For oversized payloads the reporter removes the value family first, then the
 provenance family if necessary. It keeps base metering and removes any nested group
@@ -261,11 +266,11 @@ The stage checks the job type's economics contract first. It creates a default o
 a valid `COUNT` `unitMetricKey`. Cron never passes `--yes` to replace an operator-managed
 contract.
 
-The remote append has no read, update, delete or server-side deduplication operation.
+The append API offers no read, update, delete or server-side deduplication operation.
 `revenium-outcome-metrics.ledger` records each successful `(job, metric, recordedAt)` append
 and a non-blocking stage lock prevents a manual run from racing cron. The stage validates all
-four values before sending any new entries. Already-ledgered entries are omitted from a
-retry; an invalid entry never causes its valid siblings to be appended alone.
+four values before sending any new entries. On retry the reporter skips entries already in the ledger. If any value is
+invalid, it sends none of the four.
 
 An installed CLI without `jobs outcome-metrics` makes this stage a no-op. The full contract,
 including the correction limit and environment controls, is in
@@ -273,7 +278,7 @@ including the correction limit and environment controls, is in
 
 ## Subscriber attribution
 
-The reporter uses `sessions.user_id` for `--subscriber-id`. On the reference host,
+With subscriber attribution enabled, the reporter uses `sessions.user_id` for `--subscriber-id`. On the reference host,
 `display_name` held the channel ID in 146 of 275 Slack rows and was empty in 98
 more. Prefixing the ID with its source (`<source>:<id>`) keeps actors on different
 platforms distinct: `slack:U02C12JG78F`, `email:jane@corp.example`, `webhook:spike-test`.
@@ -286,7 +291,7 @@ support: markerless, marker-split and auxiliary reporting in `hermes-report.sh` 
 event reporting in `api-event-report.sh`. Unsupported flags are omitted. Sessions
 without a resolvable actor send no subscriber flags.
 
-By default the `email` source sends a plaintext address in both the ID and
+Once you opt in, the `email` source defaults to sending a plaintext address in both the ID and
 `--subscriber-email`. In obfuscated mode (`subscriberEmailMode` /
 `REVENIUM_SUBSCRIBER_EMAIL_MODE`), the reporter uses an unsalted SHA-256 digest in
 the ID and omits `--subscriber-email`. Slack and webhook IDs do not change.
@@ -311,11 +316,9 @@ calculate the displayed ROI. The estimate alone does not establish ROI. See
 bounds and validation rules.
 
 `config.json` omits `llmOutcomeEvaluation` by default. A missing, unreadable or
-malformed configuration disables evaluation. Existing installs retain byte-identical
-metering on upgrade. Tests cover the disabled default and the unchanged
+malformed configuration disables evaluation. With evaluation off, the test output remains byte-identical to the
 `jobs-outcome.golden.json` fixture.
 
-Look in two log destinations for the six evaluation and reporting outcomes.
 The classifier writes `evaluated`, `abstained`, `invalid` and `timed-out` through
 Python's `revenium_classifier` logger. These messages follow Hermes' logging
 configuration and don't appear in `revenium-metering.log`:
@@ -330,23 +333,21 @@ Cron writes `deferred` and `reported` to `revenium-metering.log` with these pref
 - `outcome deferred: id=` (its aged form logs as `wedged job (no create confirmed after`)
 - `Outcome reported: agentic_job_id=`
 
-No single command or file shows all six outcomes. For each profile, the "LLM OUTCOME
+The six outcomes span two log destinations. For each profile, the "LLM OUTCOME
 EVALUATION" section of `diagnose.sh` shows the switch, selected evaluator and cron
 counts (`deferred`/`wedged` and `reported`). It tells you where to find the other
 four in the Hermes logs.
 
-**Live verification against a real tenant (2026-08-24).** A real Hermes session against an
-isolated development tenant produced an inferred job and reported its outcome exactly once
+**Live verification against a real tenant (2026-08-24).** A Hermes session on an isolated development tenant produced an inferred job and reported its outcome exactly once
 across two cron ticks. `revenium jobs roi <id>` returned the value but omitted
 `evidence_class: MODEL_ESTIMATED`, evaluator, confidence and other provenance. That
-metadata was visible through `jobs outcome-history` only. The primary ROI view therefore
-does not distinguish this model estimate from a measured value.
+metadata was visible through `jobs outcome-history` only. In that run the ROI view alone didn't distinguish the model estimate from a measured value.
 
 The evaluator declined to produce a value for a trivial task. For a separate engineering
 task, it produced a bounded `$250.00` estimate (`2.0` hours at `$125/hr`, confidence `0.9`).
 The outcome is immutable and remains in the development tenant.
 
-**What this run did NOT prove.** It covered one workstation, one development tenant, one
+**What this run did NOT prove.** The run covered one workstation, one development tenant, one
 evaluator model and two ticks. It did not test fleet behavior, concurrent ticks, another
 provider or value divided by non-zero metered cost. The free-tier model produced `$0.00`
 metered cost and a null ROI.
@@ -374,43 +375,49 @@ logged or retained the data.
 
 ## Tool-event metering
 
-`post_tool_call` captures each Hermes tool call (name, duration in milliseconds,
+With recording enabled, `post_tool_call` captures each Hermes tool call (name, duration in milliseconds,
 success or failure, `tool_call_id`, session ID, error message) into
 `~/.hermes/state/revenium/tool-events/<sid>.jsonl`.
 
 The hook makes no network call and exits 0 on internal errors so a logging failure
-won't block the agent. `tool-event-report.sh` sends each new record through
+won't block the agent. With reporting enabled, `tool-event-report.sh` sends each new record through
 `revenium meter tool-event` and tracks `<sid>:<tool_call_id>` in
 `revenium-tool-events.ledger`.
 
 ## Guardrail enforcement
 
-`pre_llm_call` and `pre_tool_call` read `guardrail-status.json` on each turn. These
-hooks enforce the halt regardless of session length. The check in `SKILL.md` is a
-fallback.
-
-Before every operation the state resolves to one of four cases:
+With budget enforcement enabled, `pre_llm_call` and `pre_tool_call` read
+`guardrail-status.json` when they run. A halt affects subsequent calls. It can't
+interrupt work in progress. The check in `SKILL.md` is a fallback.
 
 | State | What happens |
 |---|---|
-| All rules ok | Proceed silently. |
-| A rule in the warn band | `pre_llm_call` emits one stderr line per (session, ruleId); the agent continues. |
-| A rule in the block band, autonomous mode | `pre_tool_call` blocks every tool call with an `action: block` response, `pre_llm_call` injects the halt directive verbatim and a notification carrying the latest enforcement event goes out through the configured Hermes messaging channel. |
-| Status file missing | Proceed. Every in-session path fails open. |
+| All rules OK | Hermes continues without a warning. |
+| A rule in the warn band | The hook warns once per (session, ruleId). Unresolved sessions share one warning per rule. |
+| An enforcing rule blocks in autonomous mode | The worker sets `halted` and sends a notification with the latest available enforcement event. `pre_tool_call` returns `action: block` and `pre_llm_call` adds the halt directive to the model's context. |
+| Status file missing or unreadable | The hooks allow the call. |
 
-`install-hooks.sh` registers the three hooks and `uninstall-hooks.sh` removes them. They
-stay inert until approved on first `hermes chat`.
+For the skill installation, `install-hooks.sh` registers the three shell hooks and
+`uninstall-hooks.sh` removes them. Approve the hooks in `hermes chat` before
+relying on them.
 
-`guardrail-check.sh` refreshes `guardrail-status.json` each tick. It notifies you
+With budget enforcement enabled, `guardrail-check.sh` refreshes
+`guardrail-status.json` each tick. It notifies you
 only when the agent enters a halt. Halts do not clear automatically. Use
-`clear-halt.sh` to resume.
+`clear-halt.sh` to resume. The cleared rule can still show `block` but won't
+halt the agent again in the same budget window. Other rules can still halt it.
 
 The full halt contract, including the exact string the agent must emit verbatim, is in
 [`SKILL.md`](../skills/revenium/SKILL.md).
 
 ## The `/revenium` command
 
-Run `/revenium` inside Hermes to see the configured rule IDs, each rule's last
+With the skill installed, run `/revenium` inside Hermes to see the configured rule IDs, each rule's last
 known state, autonomous mode and halt status. Choose `reconfigure` to replace the
 budget rules or `done` to leave them alone. Confirming recreation deletes the old rules
 and creates new ones. You can cancel before deletion.
+
+For the native plugin, run `hermes revenium status` or `hermes revenium budgets`
+in a terminal. Budget setup can reuse a matching rule. A cancellation can also
+return exit code `0`, so the plugin requires an explicit `completed` result
+before it writes `autonomousMode` or prints next steps.

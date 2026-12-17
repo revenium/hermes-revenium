@@ -19,24 +19,26 @@ You'll need [Hermes Agent](https://hermes-agent.nousresearch.com/docs/), Git, Ba
 
 These commands target the default profile. Run both in the same shell with `HERMES_HOME` unset or set to `"$HOME/.hermes"`. Otherwise the default installer can replace a named profile's plugin. For [multiple profiles](docs/fleet.md), pass `--profile <name>` for each or `--all-profiles` to the second command.
 
-The first command installs the skill. The second asks what it may collect and send, then downloads the runtime from GitHub, configures credentials and budget rules, installs the classifier and shell hooks, schedules a worker every minute and attempts to restart the gateway. Review [what leaves the host](#what-leaves-the-host) first. Without a terminal, pass your answers with `--grant` and `--deny` ([installation](docs/installation.md#set-up-guardrails-cron-and-hooks)).
+The first command installs the skill. The second asks for consent and downloads the runtime from GitHub. Review [what leaves the host](#what-leaves-the-host) before you run it. The installer configures credentials and budget rules, installs the classifier and shell hooks, schedules a worker every minute and attempts to restart the gateway. If you specify an API URL, include `/profitstream`. Without a terminal, pass your answers with `--grant` and `--deny` ([installation](docs/installation.md#set-up-guardrails-cron-and-hooks)).
 
 ```bash
 hermes skills install revenium/hermes-revenium/skills/revenium
 bash ~/.hermes/skills/revenium/references/bootstrap.sh
 ```
 
-For a trial, append `--shadow-mode` to the second command when creating rules. Shadow mode reports usage without enforcing the new rules.
+Append `--shadow-mode` to the second command to create rules that report usage without blocking calls. If setup reports that it reused a rule, check that rule's settings separately.
 
 ### Verify the installation
 
 1. Start a Hermes session and approve the hooks when prompted. They won't run until you do.
 2. Have Hermes run a tool. For the default profile, run `bash ~/.hermes/skills/revenium/scripts/hooks-status.sh` in your terminal. Exit code `0` means the hooks are registered and the tool hook recorded activity in the last hour.
-3. After the next worker cycle, look for the matching transaction in Revenium. If you only see the event locally, [check the worker](docs/operations.md).
+3. If you enabled recording and reporting, check Revenium for the tool name and time after the next worker cycle. A local event confirms capture only. If the transaction is missing, [check the worker](docs/operations.md).
 
 ### The Hermes plugin
 
-`skills/revenium/` is also a Hermes plugin named `revenium`, built for the Hermes plugin catalog. It isn't listed yet. It runs the same scripts without the bootstrap, crontab or shell hooks, but it reports only while Hermes is running. See the [plugin README](skills/revenium/README.md).
+If you want Hermes to run the worker, install the `revenium` plugin instead of running the two commands above. The [plugin README](skills/revenium/README.md) covers installation from `skills/revenium/` on Hermes 0.21.5 or later. The plugin calls the same scripts through native hooks. Its worker needs a turn in the profile before it can report and stops when Hermes exits. Use the skill installer if you need reporting to continue while Hermes is down.
+
+Run `hermes revenium status` to check the plugin configuration. Run a turn with recording and reporting enabled and check for the matching transaction in Revenium while Hermes is still running. Use `hermes revenium budgets` to configure rules. Cancelling setup doesn't enable autonomous mode.
 
 ## What happens at the budget limit?
 
@@ -51,9 +53,9 @@ halted=false  {}
 halted=true  {"action": "block"}
 ```
 
-![The same tool request before and after a simulated budget halt](assets/guardrail.gif)
+![The tool hook allows a request, then blocks it after a simulated budget halt](assets/guardrail.gif)
 
-In autonomous mode, the worker sets `halted` when an enforcing rule blocks. The tool hook checks the last snapshot. The model hook adds a halt instruction to the model's context. Neither interrupts a request in flight. Spend can exceed the limit between checks. If the snapshot is missing or unreadable, the tool hook allows the call.
+With budget enforcement enabled in autonomous mode, the worker sets `halted` when an enforcing rule blocks. The tool hook checks the last snapshot. The model hook adds a halt instruction to the model's context. Neither interrupts a request in flight. Spend can exceed the limit between checks. If the snapshot is missing or unreadable, the tool hook allows the call.
 
 ## Reading a job
 
@@ -65,15 +67,15 @@ A passing test tells you the fix worked for that case. It doesn't tell you how m
 
 ## What leaves the host
 
-This integration sends nothing until you allow it. Recording, classification, reporting, subscriber identity, budgets and value estimation each have their own consent, and a missing answer counts as no.
+You opt in separately to recording, classification, reporting, subscriber identity, budgets and value estimation. A missing answer counts as no.
 
-With classification on, session excerpts go to your configured model provider to name tasks and jobs, and your provider bills those calls. With reporting on, the worker uses the Revenium CLI to send token counts, session titles, task labels, job names, failure reasons and tool events. Titles, job names, failure reasons and tool errors can contain text from your work. [Privacy and consent](docs/privacy.md) lists every field, where it's stored and how to turn each one off.
+With classification on, session excerpts go to your configured model provider to name tasks and jobs. Your provider may charge for these calls. Value estimation also sends excerpts to a model. With reporting on, the worker uses the Revenium CLI to send token counts, session titles, task labels, job names, failure reasons and tool events. Titles, job names, failure reasons and tool errors can contain text from your work. [Privacy and consent](docs/privacy.md) describes the fields, where they're stored and which permissions control them.
 
 ## Architecture
 
 <div align="center">
 
-<img src="assets/hermes-revenium-architecture.png" alt="Hermes and Revenium architecture showing local capture, cron-based metering and budget enforcement" width="1400">
+<img src="assets/hermes-revenium-architecture.png" alt="Skill installation: Hermes records usage locally and cron reports it to Revenium and refreshes the budget snapshot" width="1400">
 
 [Open full-size diagram](assets/hermes-revenium-architecture.png) · [SVG source](assets/hermes-revenium-architecture.svg)
 
@@ -115,7 +117,7 @@ flowchart LR
 
 ## What's actually installed
 
-The [classifier plugin](skills/revenium/plugins/revenium-classifier/README.md) alone can't report usage to Revenium or enforce budgets. The [full installation](docs/installation.md) adds the worker and hooks. The [`revenium` plugin](skills/revenium/README.md) runs both from inside Hermes instead. The skill tells Hermes how to check for a halt if the hooks aren't available.
+The diagram shows the skill installation. The [classifier plugin](skills/revenium/plugins/revenium-classifier/README.md) alone can't report usage to Revenium or enforce budgets. The [full installation](docs/installation.md) adds the worker and hooks. The [`revenium` plugin](skills/revenium/README.md) runs both from inside Hermes instead. The skill tells Hermes how to check for a halt if the hooks aren't available.
 
 ## Documentation
 
