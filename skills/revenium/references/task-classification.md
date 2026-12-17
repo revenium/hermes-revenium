@@ -32,7 +32,7 @@ For the full schema, normalization rules and the atomic mint pattern, see `refer
 
 Replace `"code_review"` with your label. Make both calls in the same `execute_code` invocation. Each substantive turn requires a record with `operation_type="GUARDRAIL"` for classification followed by one with `operation_type="CHAT"` for the work.
 
-This example assumes a single active root session in the default home. Verify the session ID before writing. The newest transcript may belong to another session and a `pseudo-` ID cannot link spend to the real one. For a named profile, use its home for both paths. For a subagent, keep its own `sid` and marker file but include the root's `trace_id` and `agentic_job_id` on both records as `SKILL.md` requires. The plugin resolves those IDs automatically when the root job exists.
+This example assumes a single active root session in the default home. Verify the session ID before writing. The newest transcript may belong to another session and a `pseudo-` ID cannot link spend to the real one. For a named profile, use its home for both paths. For a subagent, keep its own `sid` and marker file. On both records, set `trace_id` to the root session ID and include `agentic_job_id` when the root job exists.
 
 ```python
 import fcntl, json, os, secrets, time
