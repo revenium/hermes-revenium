@@ -2,7 +2,7 @@
 # Not submitted. The sha pins the release candidate on main.
 name: revenium
 repo: https://github.com/revenium/hermes-revenium
-sha: 2f090f9ae1c2729dedb269e459bfcd51dde5e443
+sha: c77de27a7f791f268c19bcababf6bd971fdf6541
 subdir: skills/revenium
 description: >-
   Track what Hermes spends on each job and block the next tool call on a budget halt.
