@@ -292,6 +292,13 @@ validate_period() {
   case "$1" in DAILY|WEEKLY|MONTHLY|QUARTERLY) return 0 ;; *) return 1 ;; esac
 }
 
+# A cancel and a finished setup both exit 0 and existing callers depend on those
+# exit codes, so a caller that must tell them apart passes a file to write into.
+record_setup_outcome() {
+  [[ -n "${REVENIUM_SETUP_OUTCOME_FILE:-}" ]] || return 0
+  printf '%s' "$1" > "${REVENIUM_SETUP_OUTCOME_FILE}" 2>/dev/null || true
+}
+
 # ---------------------------------------------------------------------------
 # Config.json existence check (mode-agnostic)
 # ---------------------------------------------------------------------------
@@ -879,6 +886,7 @@ run_default() {
   else
     echo "Created rule ${RULE_ID}. config.json updated."
   fi
+  record_setup_outcome completed
 }
 
 # ---------------------------------------------------------------------------
@@ -954,6 +962,7 @@ PY
           ;;
         c|cancel|"")
           echo "Cancelled."
+          record_setup_outcome cancelled
           exit 0
           ;;
         *)
@@ -1068,6 +1077,7 @@ PY
   local rule_count
   rule_count=$(python3 -c "import json,sys; print(len(json.load(sys.stdin)))" <<< "${new_rule_ids_json}" 2>/dev/null || echo "?")
   echo "Created ${rule_count} rule(s). config.json updated. ruleIds=${new_rule_ids_json}"
+  record_setup_outcome completed
 }
 
 # ---------------------------------------------------------------------------

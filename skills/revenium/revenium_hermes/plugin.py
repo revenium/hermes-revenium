@@ -6,6 +6,7 @@ import logging
 import os
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from dataclasses import dataclass
@@ -27,17 +28,19 @@ WAITING_FOR_TURN = "waiting for a turn in this profile"
 REQUIRED_TOOLS = ("bash", "python3", "sqlite3", "revenium")
 CLASSIFIER_HOOKS = ("on_session_end", "on_session_finalize", "post_llm_call", "post_api_request")
 SCRIPT_HOOKS = ("pre_llm_call", "pre_tool_call", "post_tool_call")
-# How long a settings snapshot is reused. Hooks fire on every tool call and
-# each settings read parses config.yaml.
+SETUP_OUTCOME_ENV = "REVENIUM_SETUP_OUTCOME_FILE"
+SETUP_COMPLETED = "completed"
+# Only credentials are cached, because get_secret may reach a slower secret
+# store. Consent is read on every hook so a revoked switch applies to the very
+# next callback, and Hermes caches config.yaml in process, so a get_config read
+# costs about 130us.
 SETTINGS_TTL_SECONDS = 5
 
 
 @dataclass(frozen=True)
-class Snapshot:
+class CredentialSnapshot:
     taken_at: float
-    consent: dict
     credentials: Credentials
-    plugin_governs_consent: bool
 
 
 def missing_tools(which: Callable[[str], Optional[str]] = shutil.which) -> list:
@@ -58,7 +61,7 @@ class ReveniumPlugin:
         self._scheduler_factory = scheduler_factory
         self._command_runner = command_runner
         self._lock = threading.Lock()
-        self._snapshots: Dict[str, Snapshot] = {}
+        self._credential_snapshots: Dict[str, CredentialSnapshot] = {}
         self._schedulers: Dict[str, PipelineScheduler] = {}
         self._contexts: Dict[str, contextvars.Context] = {}
         self._unloaded = False
@@ -121,7 +124,7 @@ class ReveniumPlugin:
         def callback(**kwargs):
             try:
                 paths = self._prepare()
-                if ownership.legacy_shell_hook_registered(paths.hermes_config_file, script.name):
+                if ownership.legacy_shell_hook_registered(paths, hook):
                     return None
                 return run_hook_script(script, hook, kwargs, paths.script_env(), self._profile_name())
             except Exception as exc:
@@ -134,34 +137,29 @@ class ReveniumPlugin:
     # ── settings, consent and the pipeline ──────────────────────────────
 
     def _prepare(self) -> StatePaths:
-        """Refresh this home's settings snapshot, sync consent.json and make
-        sure its pipeline thread runs. Called from hooks, where Hermes has
-        the right profile's secrets in scope."""
+        """Refresh this home's credentials, sync consent.json from the settings
+        as they stand now and make sure its pipeline thread runs. Called from
+        hooks, where Hermes has the right profile's secrets in scope."""
         paths = resolve_paths(self._home_resolver())
-        snapshot = self._snapshot(paths)
+        self._cached_credentials(paths)
         if self._plugin_governs_consent(paths):
-            sync_consent(paths, snapshot.consent)
+            sync_consent(paths, consent_from_settings(self.ctx.get_config))
         with self._lock:
             self._contexts[str(paths.hermes_home)] = contextvars.copy_context()
         self._ensure_scheduler(paths)
         return paths
 
-    def _snapshot(self, paths: StatePaths) -> Snapshot:
+    def _cached_credentials(self, paths: StatePaths) -> Credentials:
         key = str(paths.hermes_home)
         now = time.time()
         with self._lock:
-            cached = self._snapshots.get(key)
+            cached = self._credential_snapshots.get(key)
         if cached and now - cached.taken_at < SETTINGS_TTL_SECONDS:
-            return cached
-        snapshot = Snapshot(
-            taken_at=now,
-            consent=consent_from_settings(self.ctx.get_config),
-            credentials=resolve_credentials(self.ctx.get_config, self._get_secret),
-            plugin_governs_consent=self._plugin_governs_consent(paths),
-        )
+            return cached.credentials
+        credentials = resolve_credentials(self.ctx.get_config, self._get_secret)
         with self._lock:
-            self._snapshots[key] = snapshot
-        return snapshot
+            self._credential_snapshots[key] = CredentialSnapshot(taken_at=now, credentials=credentials)
+        return credentials
 
     def _plugin_governs_consent(self, paths: StatePaths) -> bool:
         """An installer-written record is never taken over automatically:
@@ -224,11 +222,10 @@ class ReveniumPlugin:
         return consent, credentials
 
     def _store_and_sync(self, paths: StatePaths, consent: dict, credentials: Credentials) -> None:
-        governs = self._plugin_governs_consent(paths)
         with self._lock:
-            self._snapshots[str(paths.hermes_home)] = Snapshot(
-                taken_at=time.time(), consent=consent, credentials=credentials, plugin_governs_consent=governs)
-        if governs:
+            self._credential_snapshots[str(paths.hermes_home)] = CredentialSnapshot(
+                taken_at=time.time(), credentials=credentials)
+        if self._plugin_governs_consent(paths):
             sync_consent(paths, consent)
 
     def _read_profile_settings(self):
@@ -286,8 +283,7 @@ class ReveniumPlugin:
             plugin_governs_consent=governs,
             missing=missing_tools(),
             legacy_classifier=ownership.legacy_classifier_enabled(self.ctx),
-            legacy_hooks=any(ownership.legacy_shell_hook_registered(paths.hermes_config_file, f"{hook}.sh")
-                             for hook in SCRIPT_HOOKS),
+            legacy_hooks=any(ownership.legacy_shell_hook_registered(paths, hook) for hook in SCRIPT_HOOKS),
             crontab_owner=ownership.crontab_owns_pipeline(paths.cron_heartbeat_file),
             runtime=read_json(paths.plugin_runtime_file),
         )
@@ -312,14 +308,33 @@ class ReveniumPlugin:
         if getattr(args, "shadow_mode", False):
             argv.append("--shadow-mode")
         env = {**os.environ, **credentials.env, **paths.script_env()}
-        code = self._command_runner(argv, env=env, check=False).returncode
-        if code == 0 and getattr(args, "autonomous", False):
+        code, outcome = self._run_setup_script(argv, env)
+        if code != 0 or outcome != SETUP_COMPLETED:
+            return code
+        if getattr(args, "autonomous", False):
             config = read_json(paths.config_file)
             config["autonomousMode"] = True
             write_json_atomic(paths.config_file, config, mode=0o600)
-        if code == 0:
-            self._print_budget_next_steps(paths)
+        self._print_budget_next_steps(paths)
         return code
+
+    def _run_setup_script(self, argv, env) -> tuple:
+        """A cancel and a finished setup both exit 0, so the script reports
+        which one happened through a file this method owns."""
+        fd, path = tempfile.mkstemp(prefix="revenium-setup-outcome-")
+        os.close(fd)
+        try:
+            code = self._command_runner(argv, env={**env, SETUP_OUTCOME_ENV: path}, check=False).returncode
+            try:
+                outcome = Path(path).read_text(encoding="utf-8").strip()
+            except Exception:
+                outcome = ""
+            return code, outcome
+        finally:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
 
     def _print_budget_next_steps(self, paths: StatePaths) -> None:
         if read_json(paths.config_file).get("autonomousMode") is not True:

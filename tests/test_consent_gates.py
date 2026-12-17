@@ -552,5 +552,60 @@ class BudgetSetupMessageTests(ScriptHarness):
         self.assertNotIn("Reusing", result.stdout)
 
 
+    def run_with_outcome_file(self, args, stdin="", **env):
+        outcome = self.tmp / "outcome"
+        env.setdefault("REVENIUM_TEAM_ID", "TEAM01")
+        env.setdefault("REVENIUM_AGENT_NAME", "Hermes")
+        result = self.run_script("setup-guardrails.sh", stdin=stdin, args=args,
+                                 REVENIUM_SETUP_OUTCOME_FILE=str(outcome), **env)
+        return result, outcome.read_text() if outcome.exists() else None
+
+    def test_a_created_and_a_reused_rule_both_record_completed(self):
+        for name, rules, said in (
+                ("created", [], "Created rule NEW01."),
+                ("reused", [{"id": "OLD01", "name": "Existing", "windowType": "DAILY", "groupBy": None,
+                             "filters": [{"dimension": "AGENT", "operator": "IS", "value": "Hermes"}]}],
+                 "Reusing existing rule OLD01.")):
+            with self.subTest(name):
+                self.fake_cli(rules)
+                (self.state / "config.json").unlink(missing_ok=True)
+                result, outcome = self.run_with_outcome_file(("--hard-limit", "5", "--period", "DAILY"))
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertIn(said, result.stdout)
+                self.assertEqual("completed", outcome)
+
+    def test_cancelling_at_the_existing_rule_prompt_records_cancelled(self):
+        self.fake_cli([])
+        (self.state / "config.json").write_text(json.dumps({"ruleIds": ["OLD01"]}))
+        result, outcome = self.run_with_outcome_file(("--interactive",), stdin="c\n")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("Cancelled.", result.stdout)
+        self.assertEqual("cancelled", outcome)
+
+    def test_without_an_outcome_file_the_setup_behaves_as_before(self):
+        self.fake_cli([])
+        result = self.setup_budget()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("Created rule NEW01. config.json updated.", result.stdout)
+        self.assertNotIn("unbound variable", result.stderr)
+
+    def test_an_exit_zero_that_set_up_nothing_leaves_the_outcome_file_empty(self):
+        (self.state / "config.json").write_text("{}")
+        outcome = self.tmp / "outcome"
+        outcome.write_text("")
+        help_result = self.run_script("setup-guardrails.sh", args=("--help",),
+                                      REVENIUM_SETUP_OUTCOME_FILE=str(outcome))
+        self.assertEqual(0, help_result.returncode, help_result.stderr)
+        self.assertEqual("", outcome.read_text())
+        fake = self.bin / "revenium"
+        fake.write_text("#!/bin/bash\nexit 1\n")
+        fake.chmod(0o755)
+        result = self.run_script("setup-guardrails.sh", args=("--hard-limit", "5", "--period", "DAILY"),
+                                 REVENIUM_TEAM_ID="TEAM01", REVENIUM_AGENT_NAME="Hermes",
+                                 REVENIUM_SETUP_OUTCOME_FILE=str(outcome))
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("", outcome.read_text())
+
+
 if __name__ == "__main__":
     unittest.main()
