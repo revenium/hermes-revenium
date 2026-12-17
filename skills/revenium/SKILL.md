@@ -171,7 +171,7 @@ Follow these steps in order. If any step fails, STOP and explain the failure. Do
    ```
    bash ~/.hermes/skills/revenium/scripts/setup-guardrails.sh --interactive
    ```
-   The script prompts the operator for budget hard-limit, period, organization name, autonomous mode + notification channel/target and optional per-task-type rules drawn from the live `task-taxonomy.json`. On success, it creates the Revenium guardrails budget rules via `revenium guardrails budget-rules create` and writes the resulting `ruleIds` array into `~/.hermes/state/revenium/config.json`. Do NOT prompt the user for budget details or write IDs into `config.json`; the script handles both.
+   On a fresh install, the script asks for the hard limit, period, optional organization name and autonomous mode. In autonomous mode it also asks where to send notifications. It creates or reuses a rule and writes `ruleIds` to `~/.hermes/state/revenium/config.json`. If rules already exist, cancelling at the recreate prompt leaves them in place. Do NOT prompt the user for budget details or write IDs into `config.json`; the script handles both.
 
    Capture the exit code and act on it:
    - **Exit 0, final output line `Created N rule(s). config.json updated. ruleIds=[...]`**: succeeded. Proceed to step 4.
@@ -266,9 +266,9 @@ See `references/task-classification.md` for the trigger rules, the `write_marker
 
 ## FINAL ACTION — JOB DECLARATION
 
-The `revenium-classifier` plugin writes job markers automatically at session end.
-It infers the job arc(s) from session data and writes the `kind:"job"` marker to
-`markers/<sid>.jsonl` without agent involvement. This section is a fallback.
+With classification enabled, `revenium-classifier` can infer jobs after a completed
+turn or when Hermes finalizes or ends a session. It writes the `kind:"job"` marker
+to `markers/<sid>.jsonl` without agent involvement. This section is a fallback.
 
 **Write a job marker yourself only if you have explicit, specific reason to
 believe the automatic path failed** (e.g., you can see that `markers/<sid>.jsonl`

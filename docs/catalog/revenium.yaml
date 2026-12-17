@@ -4,15 +4,13 @@ name: revenium
 repo: https://github.com/revenium/hermes-revenium
 sha: 2f090f9ae1c2729dedb269e459bfcd51dde5e443
 subdir: skills/revenium
-description: 'Revenium cost reporting and budgets for Hermes. Everything is off until you switch it on in
-  hermes plugins config. Classification sends session excerpts (up to about 6,000 characters) to your own
-  model provider through ctx.llm, billed to you. Reporting sends token counts, models, session titles,
-  task and job names, failure reasons and tool names and errors to Revenium, plus who prompted Hermes
-  only if that separate switch is on. Switching reporting on also sends the token usage Hermes
-  recorded earlier, because the reporter works from cumulative totals. Budgets read your Revenium
-  rules and block tool calls while one is halted. Reporting and budgets run the bundled bash scripts and
-  the revenium CLI once a minute from a background thread while Hermes runs, and need a Revenium account
-  plus bash, python3 and sqlite3. Local records live under state/revenium in each profile.'
+description: >-
+  Track what Hermes spends on each job and block the next tool call on a budget halt.
+  All six switches default to off. Classification and optional value estimates send excerpts
+  to your model provider at your expense. Reporting includes earlier token usage, session
+  titles, job outcomes and tool errors. Subscriber IDs require separate consent.
+  Reporting and budgets need a Revenium account, bash, python3, sqlite3 and the Revenium
+  CLI. The gateway checks once a minute whether to run the bundled scripts.
 maintainer: revenium
 category: general
 requires_hermes: ">=0.21.5"

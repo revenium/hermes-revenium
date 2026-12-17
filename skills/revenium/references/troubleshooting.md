@@ -2,7 +2,7 @@
 
 ## `revenium` CLI not found
 
-Install it and ensure it is on PATH:
+On macOS, install the CLI and check that the worker can find it on `PATH`:
 
 ```bash
 brew install revenium/tap/revenium
@@ -10,11 +10,11 @@ brew install revenium/tap/revenium
 
 ## `sqlite3` not found
 
-Install SQLite or ensure it is on PATH.
+Install SQLite or add `sqlite3` to the worker's `PATH`.
 
 ## `guardrail-status.json` missing
 
-Run the cron runner manually:
+Check `enforceBudgets` consent and the profile's `config.json` first. For a skill install, run one cron cycle manually. This can send pending usage to Revenium:
 
 ```bash
 bash ~/.hermes/skills/revenium/scripts/cron.sh
@@ -22,13 +22,13 @@ bash ~/.hermes/skills/revenium/scripts/cron.sh
 
 ## Halt will not clear
 
-Inspect the state file:
+Check `haltedRule`, `lastChecked` and the current `windowKey` in the affected profile:
 
 ```bash
 cat ~/.hermes/state/revenium/guardrail-status.json
 ```
 
-Then clear the halt:
+If you intend to acknowledge all blocked rules, run the command below. To clear only one, append `--rule-id <id>`. A matching entry in `clearedWindows` suppresses another halt for that rule until the window changes. Without a window key the rule can halt again on the next check.
 
 ```bash
 bash ~/.hermes/skills/revenium/scripts/clear-halt.sh
@@ -36,16 +36,13 @@ bash ~/.hermes/skills/revenium/scripts/clear-halt.sh
 
 ## No data appearing in Revenium
 
-Run the read-only diagnostic report. It checks each pipeline stage, starting with
-the most common failures:
+For the `revenium` plugin, start with `hermes revenium status`. For a skill install, check `bash ~/.hermes/skills/revenium/scripts/consent.sh status`. Verify `reportToRevenium` permission before running the diagnostic:
 
 ```bash
 bash ~/.hermes/skills/revenium/scripts/diagnose.sh
 ```
 
-By default the report changes nothing and sends nothing. Adding `--tick` runs
-one real cron tick. The report omits the API key so you can paste it into an
-issue. Use `--profile <name>` to check one profile.
+Use `--profile <name>` for one profile. The default report is read-only. `--tick` runs a real reporting cycle. The report omits the API key, but review and redact identifiers, names and log excerpts before sharing it.
 
 Read `0. WHICH ENVIRONMENT` first. If `api-url` points to a different environment
 from the dashboard you are watching, the other stages can look healthy while
@@ -57,71 +54,65 @@ For the raw log on its own:
 tail -f ~/.hermes/state/revenium/revenium-metering.log
 ```
 
-For a long first turn (a Hermes cron job or one-shot), the reporter waits for
+With a healthy classifier and a long first turn (a Hermes cron job or one-shot), the reporter waits for
 the turn to end and the classifier to write markers so it can link all spend
-to the job. Look for `holding <sid> — live session awaiting its
-first classification` in the log. The hold lasts at most `REVENIUM_UNCLASSIFIED_MAX_HOLD_SECONDS`
+to the job. Look for `holding <sid> — live session awaiting its first classification` in the log. The hold lasts at most `REVENIUM_UNCLASSIFIED_MAX_HOLD_SECONDS`
 (default 7200) from session start. It ends sooner after `REVENIUM_CRON_SETTLE_SECONDS`
 of inactivity. Set the hold cap to `0` to meter long turns as they run.
 
 Subagent spend waits for the delegating session's job marker so the reporter
-can link it to that job. Look for `holding <n> subagent
-session(s) of <root>` in the log. The wait ends when the root's job record appears, when the root
+can link it to that job. Look for `holding <n> subagent session(s) of <root>` in the log. The wait ends when the root's job record appears, when the root
 reaches a session boundary or after `REVENIUM_CRON_SETTLE_SECONDS` of root inactivity.
 The same cap applies from the root's start.
 
 Then verify:
 
 - `~/.hermes/state.db` exists
-- `revenium config show` succeeds
+- `revenium config show` lists an API key, Team ID, Tenant ID and Owner ID
 - the session rows in `state.db` have non-zero token counts
 - if the data is arriving but every completion's trace type reads `uncategorized`, see [trace-type-uncategorized.md](trace-type-uncategorized.md)
 
 ## Dashboard shows $0.00 / Total evaluations 0 even though cron is shipping meter completions
 
-If your rule shows `currentValue: 0` and "Total evaluations 0," check whether `revenium-metering.log` contains successful `Reported: session=...` lines and the ledger (`revenium-hermes.ledger`) grows every minute. If both checks pass, cron is running but the rule sees no events.
+If the rule shows `currentValue: 0` and "Total evaluations 0," check `revenium-metering.log` for recent `Reported: session=...` lines and `revenium-hermes.ledger` for corresponding entries. A successful report does not prove the rule matched the transaction.
 
-Check whether the rule uses `--group-by ORGANIZATION` and no explicit `--filter`. The Revenium engine groups spend by ORGANIZATION but sees nothing in your team's child-org buckets because metered events fall through to the auto-discovery `UNCLASSIFIED` subscription. Quick-task 260524-lpu changed new rules to default to `--group-by AGENT --filter AGENT:IS:Hermes`, which does not depend on org/subscription resolution.
+An older rule with `--group-by ORGANIZATION` and no explicit `--filter` may miss events under the `UNCLASSIFIED` subscription. The default `--group-by AGENT --filter AGENT:IS:Hermes` avoids that dependency. For a named profile, compare its actual agent name with the rule filter.
 
-After upgrading to the hotfix, delete the affected rule and rerun `setup-guardrails.sh`. The new rule uses `--group-by AGENT --filter AGENT:IS:Hermes` and starts matching incoming traffic on the next cron tick.
+Record the existing limits, period and filters before replacing rules. Use interactive setup for a configured profile. Recreate attempts to delete **all** its configured rule IDs. Cancel if you cannot replace them all. Noninteractive setup refuses duplicate `ruleIds`, so deleting only the server rule and rerunning noninteractive setup can leave you without coverage.
 
 ```bash
 # 1. List rules to find the id with currentValue: 0
 revenium guardrails budget-rules list --output json | python3 -m json.tool
 
-# 2. Delete the affected rule
-revenium guardrails budget-rules delete <ruleId> --yes
+# 2. Review every configured rule before choosing recreate.
+bash ~/.hermes/skills/revenium/scripts/setup-guardrails.sh --interactive
 
-# 3. Re-create with the hotfix defaults (uses --filter AGENT:IS:Hermes)
-bash ~/.hermes/skills/revenium/scripts/setup-guardrails.sh \
-  --hard-limit <N> --period MONTHLY
-
-# 4. Wait one cron tick (~60s), then re-check currentValue
+# 3. After the next matching completion, re-check currentValue
 revenium guardrails budget-rules list --output json | python3 -m json.tool
 ```
 
-If you want a non-default filter scope (per-model, per-provider, etc.), pass `--filter dim:op:val` or `--filters-json '<json>'` to `setup-guardrails.sh`. See `docs/migration-guardrails.md` for the full set of supported dimensions and operators.
+For a custom scope, pass `--filter dim:op:val` or `--filters-json '<json>'` on a fresh noninteractive setup. See `docs/migration-guardrails.md` for dimensions and operators.
 
 ## Jobs on Revenium are nameless, stuck at PENDING or closed too early
 
-In `revenium-metering.log`, rows 1–3 and 5 below appear once per job. Row 4 appears once per held root per tick until `REVENIUM_UNCLASSIFIED_MAX_HOLD_SECONDS`. Row 6 appears only when the reporter withholds a link.
+Search `revenium-metering.log` for the job ID or root session. A hold can recur on successive checks.
 
 When the reporter reuses a classification, the `Reported:` line ends with ` carried_from=<muid> job=<id|none>`. With `job=none`, the completion has a task type but no job link.
 
 | Log line | Meaning | What to do |
 |---|---|---|
-| `Subagent completions held: root job <id> has no confirmed create yet` | The reporter waits to avoid creating a nameless, untyped job in Revenium. It sends the completion on the next tick once the root's `jobs create` appears in `revenium-jobs.ledger`. | Nothing. |
-| `Subagent completions shipping WITHOUT --agentic-job-id: root job <id> still has no confirmed create after <n>s` | The create did not land within `REVENIUM_JOBS_STALE_SECONDS`, so the spend was shipped unlinked instead of waiting forever. | Find out why the create fails: `grep 'jobs create failed' revenium-metering.log` and `revenium config show` (team id, auth). |
-| `outcome held while session open: id=<id>` | A `CANCELLED` verdict was not reported because the session has no `ended_at` yet and is not idle. `CANCELLED` is the classifier's "uncertain" verdict. | No action needed. The classifier rechecks `CANCELLED` on every open turn. If the work is complete, it appends `SUCCESS` for the same job id and the reporter sends that instead. Otherwise the reporter sends `CANCELLED` at session end or after `REVENIUM_OPEN_SESSION_MAX_IDLE_SECONDS` of inactivity (default one day; `0` disables the hold). An active session can keep the job pending until it ends. |
-| `holding <n> subagent session(s) of <root> — its job marker has not landed yet` | The root is still running. The reporter holds <n> finished sessions because it cannot link spend after sending it. It sends them within a tick or two of the root job marker. The hold ends earlier if the root goes idle for `REVENIUM_CRON_SETTLE_SECONDS` or reaches a session boundary without a job. It also ends when the root exceeds `REVENIUM_UNCLASSIFIED_MAX_HOLD_SECONDS`. | Nothing. Set `REVENIUM_UNCLASSIFIED_MAX_HOLD_SECONDS=0` to meter subagents as they finish, unlinked. |
-| `Carried completion shipping WITHOUT --agentic-job-id: job <id> <reason> (session=<sid>); the task type still carries` | A later turn of a classified session shipped with its task type but no job link. `<reason>` is `was never created` (no `JOB:<id>:created:` line, so a link would make Revenium create the job nameless), `closed more than <n>s ago` (the job's outcome was reported longer ago than the carry window: `REVENIUM_OPEN_SESSION_MAX_IDLE_SECONDS`, one day, while the session is open, or `REVENIUM_JOBS_STALE_SECONDS`, 600s, once it has ended; the row is most likely unrelated later work) or `has an unconfirmed root` (the session cannot be shown to be a root, see the `parent_session_id` warn). | Nothing for `closed more than`: the spend is counted and the label is right. For `was never created`: `grep 'jobs create failed' revenium-metering.log`. For `unconfirmed root`: check that `sessions.parent_session_id` exists in `state.db`. |
-| `Aux job link withheld on <n> row(s)` | Auxiliary usage was reported without a job link because the job is closed or was never created. This is expected on the first tick after an upgrade. | Nothing. The spend is counted either way. |
+| `Subagent completions held: root job <id> has no confirmed create yet` | The reporter is waiting for `jobs create` confirmation in `revenium-jobs.ledger`. | Wait for the next run after confirmation. Sending early can create a nameless job. |
+| `Subagent completions shipping WITHOUT --agentic-job-id: root job <id> still has no confirmed create after <n>s` | `REVENIUM_JOBS_STALE_SECONDS` elapsed before confirmation. The reporter sent the spend without a link. | Check `grep 'jobs create failed' revenium-metering.log` and verify Team ID and authentication with `revenium config show`. |
+| `outcome held while session open: id=<id>` | The session is active without `ended_at`. The classifier can revise an uncertain `CANCELLED` to `SUCCESS` for the same ID. | Wait for a revised result, session end or `REVENIUM_OPEN_SESSION_MAX_IDLE_SECONDS` of inactivity (default one day). Set `0` to disable the hold. |
+| `holding <n> subagent session(s) of <root> — its job marker has not landed yet` | The reporter cannot link spend retroactively. It waits for the root job, a session boundary, `REVENIUM_CRON_SETTLE_SECONDS` of inactivity or the maximum hold. | Set `REVENIUM_UNCLASSIFIED_MAX_HOLD_SECONDS=0` only if earlier reporting matters more than the link. |
+| `Carried completion shipping WITHOUT --agentic-job-id: job <id> <reason> (session=<sid>); the task type still carries` | Later usage retained the task type. `closed more than <n>s ago` means the outcome predates the carry window: `REVENIUM_OPEN_SESSION_MAX_IDLE_SECONDS` while open (one day) or `REVENIUM_JOBS_STALE_SECONDS` after the session ends (600 seconds). | For `was never created`, check `grep 'jobs create failed' revenium-metering.log` and `JOB:<id>:created:`. For `has an unconfirmed root`, check `sessions.parent_session_id` in `state.db`. An expired window needs no action. |
+| `Aux job link withheld on <n> row(s)` | The job closed or never had a confirmed create. This can happen after an upgrade. | Auxiliary spend still counts. |
 
 Correct existing nameless jobs in Revenium. An older reporter created them and the ledger already records them, so the reporter will not recreate them or backfill their names and types.
 
 ## Notification did not send
 
-The halt notifier uses Hermes itself to send a message through the configured channel. Verify:
+Hermes sends halt notifications through the configured messaging channel. Confirm that `notifyChannel` and `notifyTarget` are set and check the following:
 
 - Hermes CLI is installed and on PATH
 - the messaging target is valid

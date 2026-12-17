@@ -2,78 +2,82 @@
 
 [← Documentation index](README.md)
 
-Revenium for Hermes records what Hermes spends, names the work and can report it to Revenium. Each of those steps is a separate switch, all off until you turn them on. This page lists what each switch collects, where it goes and how to undo it.
+Reporting can include usage Hermes recorded before you granted consent. By default, all six switches are off. You can report token counts without identifying the Slack user who prompted Hermes or classify work through your model provider without sending the result to Revenium.
 
 ## The switches
 
 | Consent | Plugin setting | What it allows |
 |---|---|---|
-| `collectUsage` | `collect_usage` | Writing per-call token counts and tool events to local files |
-| `classifyTasks` | `classify_tasks` | Sending session excerpts to your model provider to name the task and job |
-| `reportToRevenium` | `report_to_revenium` | Sending usage records to Revenium |
-| `attributeSubscribers` | `attribute_subscribers` | Adding who prompted Hermes to those records |
-| `enforceBudgets` | `enforce_budgets` | Reading budget rules from Revenium and blocking tool calls while one is halted |
-| `estimateJobValue` | `estimate_job_value` | Asking a model what a successful job was worth (experimental) |
+| `collectUsage` | `collect_usage` | Records API usage and tool events locally. |
+| `classifyTasks` | `classify_tasks` | Sends session excerpts to your model provider to identify tasks and jobs. |
+| `reportToRevenium` | `report_to_revenium` | Sends usage and job records to Revenium. |
+| `attributeSubscribers` | `attribute_subscribers` | Adds the caller's identity to supported reports. |
+| `enforceBudgets` | `enforce_budgets` | Checks budget rules and blocks tool calls during a halt. |
+| `estimateJobValue` | `estimate_job_value` | Allows a model to estimate the value of successful jobs (experimental). |
 
-They're independent because each one sends something different to someone different. You might classify work locally and never report it, or report token counts without naming the Slack user behind them. Value estimation also needs `llmOutcomeEvaluation.enabled` in `config.json`, as it did before consent existed.
+`collectUsage` controls the integration's local event files. Hermes maintains its own session totals in `state.db` even when this switch is off. The default reporter reads those totals.
 
-Every piece of code that collects, sends or enforces reads `state/revenium/consent.json` first. A missing file, unreadable JSON or any value other than a JSON `true` counts as no. The string `"true"` is a no.
+The scripts check `state/revenium/consent.json` in the active profile. Only a JSON `true` grants permission. A missing file, unreadable JSON or the string `"true"` does not.
 
-The catalog plugin writes that file from its settings, so `hermes plugins config revenium` is where you change your answers. A skill install writes it through `scripts/consent.sh`:
+For a plugin install, change the switches with `hermes plugins config revenium`. For a skill install, check or change the record with `scripts/consent.sh`:
 
 ```bash
 bash ~/.hermes/skills/revenium/scripts/consent.sh status
 bash ~/.hermes/skills/revenium/scripts/consent.sh set --deny attributeSubscribers
 ```
 
-When both are installed, the installer's record stays in force and the plugin's consent settings are ignored. Switching a setting on never takes the record over, because that could switch off enforcement you had granted. To hand consent to the plugin, run `hermes revenium consent adopt`. It copies the installer's answers into the plugin settings without changing any of them. From then on the plugin's settings win, the plugin rewrites the file within a minute of a change and `consent.sh set` refuses and points you to `hermes plugins config revenium`. To give consent back to the installer, pass `--force-installer` to `consent.sh` or `install.sh`. `hermes revenium status` shows the consent that will apply, flags a change that has not reached the file yet and never writes to it.
+When both are installed, an installer-owned record takes precedence. The plugin leaves it alone until you run `hermes revenium consent adopt`. That command copies the six answers into the plugin settings without changing them.
+
+After adoption, `consent.sh set` refuses changes unless you pass `--force-installer` to return control to the installer. `install.sh` accepts the same flag. `hermes revenium status` shows the permissions that will apply and flags settings that differ from the file without writing to it.
 
 ## What each switch sends
 
-**Classification** sends the turn's user message and the assistant's reply (up to 800 characters each) to name the task. For the job, it sends a transcript excerpt of up to about 6,000 characters that keeps the start and the end of the session, including up to 2,500 characters of the final answer. The calls go through Hermes' own model client to the provider and model Hermes uses for the session. The plugin never handles that provider's key. Expect one call to name the task (two if the first fails), one per root session to find its jobs and one more on each later turn while a job is still marked `CANCELLED`. Your provider bills all of them.
+For task classification, Hermes sends your model provider up to 800 characters each of the user message and assistant reply. Job inference uses about 6,000 characters at most, drawn from the start and end of the session, including up to 2,500 characters of the final answer. The classifier uses Hermes' model client. Your provider can bill for classification, retries and later checks of uncertain (`CANCELLED`) outcomes.
 
-The model writes the job name and any failure reason. Both are stored in local markers (500 bytes at most) and can quote your session.
+The model can quote your session in a job name or failure reason. The classifier stores both in local markers. Length limits do not redact sensitive text.
 
-**Reporting** sends token and cache counts, the model and provider, timing, the session title and the task label for each model call or session delta. For each job it sends the ID, name, type, outcome and failure reason. For each tool call it sends the tool name, duration, whether it succeeded and the error message it reported. The agent name (`Hermes`, or `Hermes-<profile>`) and organization name you set are attached too. Full prompts, responses and tool arguments are not sent. Session titles, job names, failure reasons and tool errors can still contain text from your work. The first time you switch reporting on, it also sends the token usage already in Hermes' `state.db` from before you consented and from any time the plugin was disabled, because the reporter works from cumulative totals. See [Turning something off](#turning-something-off) for how to keep queued records out.
+Reporting sends token and cache counts, model, provider, timing, session title and task label for a call or session delta. Job reports include the ID, name, type, outcome and any failure reason. Tool reports include the tool name, duration, result status and any error message. Reports also include the agent name (`Hermes` or `Hermes-<profile>`) and configured organization.
 
-**Subscriber attribution** adds `--subscriber-id`: `slack:<member id>`, `email:<address>` or `webhook:<name>` for the session's root. For email it also sends `--subscriber-email` in plaintext, unless `subscriberEmailMode` is `obfuscated`, which sends an unsalted SHA-256 instead. [Subscriber attribution](subscriber-attribution.md) has the details. CLI, cron and TUI sessions have no subscriber and send nothing either way.
+The reporter does not upload full transcripts or tool arguments as such. Session titles, job names, failure reasons and tool errors can still contain text from your work. See [Turning something off](#turning-something-off) for what happens to queued records.
 
-**Budget enforcement** reads your rules and enforcement events from Revenium once a minute. On a new halt in autonomous mode with a notification channel set, it asks Hermes to send one message through that channel, which uses your model provider.
+With [Subscriber attribution](subscriber-attribution.md) on, the reporter adds `--subscriber-id` for the root session (`slack:<member id>`, `email:<address>` or `webhook:<name>`). By default it also sends `--subscriber-email` in plaintext for email sessions. Setting `subscriberEmailMode` to `obfuscated` hashes the address with unsalted SHA-256 and omits `--subscriber-email`. CLI, cron and TUI sessions send no subscriber flags.
 
-**Value estimation** sends the same transcript excerpt as job classification to your model provider, once per successful job (twice if the answer leaves out its confidence). The result is labelled `MODEL_ESTIMATED` and sent as the job's outcome value. It never replaces the measured cost.
+With budget enforcement on, the worker checks rules in Revenium each minute by default. On a new autonomous halt, it can retrieve enforcement events and ask Hermes to notify the configured channel through your model provider.
+
+Value estimation requires `classifyTasks`, `estimateJobValue` and `llmOutcomeEvaluation.enabled` in `config.json`. The evaluator sends an excerpt to your model provider for a successful job and can retry if confidence is missing. The full assessment stays local. With reporting enabled, Revenium can receive outcome and provenance even when the value stays local. Sending a `MODEL_ESTIMATED` value requires both `experimentalReportEstimates` and `reportModelEstimates` set to `true`. Reported estimates can include an inferred role. If you run `correct-assessment.sh`, it sends your correction reason to Revenium.
 
 ## Local records
 
-Everything lives under `state/revenium/` in the Hermes home of the profile that did the work:
+The integration keeps these files under `state/revenium/` in each profile's Hermes home:
 
 | Files | Written when | Pruned |
 |---|---|---|
 | `markers/` | `classifyTasks` | By `prune-markers.sh` after 30 days |
 | `api-events/`, `tool-events/` | `collectUsage` | By `prune-markers.sh` after 30 days |
 | `job-assessments/` | `estimateJobValue` | By `prune-markers.sh` after 90 days |
-| `*.ledger` | Reporting | Never. They prevent double reporting. |
+| `*.ledger` | Reporting | `prune-markers.sh` can remove eligible API event entries. Keep the other ledgers to prevent duplicate reports. |
 | `consent.json` | You answer | Never |
 
-`prune-markers.sh` doesn't run on its own. Run it with `--dry-run` first. The plugin also reads Hermes' session database (`state.db`) and `config.yaml` without changing them.
+Run `prune-markers.sh` manually. The table gives default retention periods. Preview eligible files with `--dry-run`. The reporter also reads Hermes' `state.db` and `config.yaml`.
 
 ## Turning something off
 
-Turn the switch off. Within a minute, nothing new is collected or sent for that capability, and the log records one line saying why.
+When the plugin manages consent, it reads the current settings before handling each hook. Revocation applies on the very next hook. Only credentials use the five-second cache. The scheduler also refreshes consent on every tick, even when cron handles reporting. A change does not cancel a request already in progress.
 
-Records already queued stay where they are. If you later turn reporting back on, the reporter sends them, along with the token usage Hermes accumulated in the meantime. The reporter works from Hermes' running totals, so there is no way to skip the gap. To discard queued tool and API events instead, delete `state/revenium/tool-events/` and `state/revenium/api-events/` before you turn reporting back on.
+Turning reporting off leaves queued records in place. When you resume, the reporter can send them and the unreported portion of Hermes' cumulative token counts. That includes retained usage from before consent or while the plugin was disabled. To discard queued events, stop capture and reporting before deleting `state/revenium/tool-events/` and `state/revenium/api-events/`. Deleting those files does not reset session totals.
 
 Nothing is deleted from Revenium when you turn reporting off.
 
-Turning budgets off stops new halts and stops the hooks from blocking. It doesn't clear a halt already recorded in `guardrail-status.json`, which a skill install's `SKILL.md` still tells the agent to respect. Only `scripts/clear-halt.sh` clears a halt.
+Revoking budget enforcement stops the hooks from blocking. It does not erase a halt in `guardrail-status.json`. The skill's `SKILL.md` still tells the agent to respect that halt. Use `scripts/clear-halt.sh` to clear it.
 
 ## Credentials
 
-The catalog plugin keeps the API key in Hermes' secret store (the profile's `.env`) and the Team, Tenant and User IDs in `config.yaml` under `plugins.entries.revenium.settings`. It passes them to the revenium CLI as environment variables for each reporting run. The CLI ranks environment variables above its own config file, but it still reads `~/.config/revenium/config.yaml` for anything you leave unset, such as the API URL.
+The plugin keeps the API key in the profile's `.env` and the Team, Tenant and User IDs under `plugins.entries.revenium.settings` in `config.yaml`. For reporting, it passes credentials to the Revenium CLI through environment variables. The CLI can still read defaults such as the API URL from `~/.config/revenium/config.yaml`.
 
-A skill install stores credentials in the revenium CLI's config file through `revenium config set`.
+A skill install stores credentials in the Revenium CLI's config file through `revenium config set`.
 
-Neither writes a credential to the log or to `plugin-runtime.json`, and `hermes revenium status` shows only whether each one is set.
+`hermes revenium status` shows whether each credential is set. Neither install writes credentials to the metering log or `plugin-runtime.json`.
 
 ## Removing it
 
-`hermes plugins remove revenium` deletes the code. It leaves `state/revenium/` so a reinstall doesn't report anything twice. To remove the records too, delete that directory in each profile. Remove the skill install with `uninstall-hooks.sh`, `uninstall-cron.sh` and `hermes plugins disable revenium-classifier`.
+`hermes plugins remove revenium` removes the plugin code but leaves `state/revenium/`. If you also installed the skill, remove its hooks with `uninstall-hooks.sh`, remove cron entries for all profiles with `uninstall-cron.sh` and run `hermes plugins disable revenium-classifier`. Restart the serving processes. Delete each profile's state directory only if you intend to discard its records. Without the ledgers, a reinstall can report old usage again.

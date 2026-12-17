@@ -1,9 +1,6 @@
 # Migrating to Auxiliary Usage Metering (v1.5)
 
-With v1.5 (Phase 55), Revenium includes spend for compression, title generation,
-approval, vision, web extraction and session search. Hermes already made these
-auxiliary LLM calls. The reporter previously omitted them, so guardrail rules did
-not count them.
+Starting in v1.5 (Phase 55), the reporter counts the auxiliary LLM calls Hermes already made for compression, title generation, approval, vision, web extraction and session search. Earlier reports omitted that spend.
 
 Expect higher reported spend for the same traffic. If you run autonomous guardrails
 close to their limit, check your thresholds before upgrading. The first cron tick
@@ -11,9 +8,7 @@ can also apply months of previously unreported usage to the current window.
 
 ## What changed
 
-On every cron tick, `hermes-report.sh` runs `report_auxiliary_usage` after main-loop
-completions and agentic job outcomes. It reads `session_model_usage` and maps six
-kinds of auxiliary work to `aux_` task labels:
+With `reportToRevenium` and auxiliary metering on, `hermes-report.sh` runs `report_auxiliary_usage` after main-loop completions and agentic job outcomes. It reads `session_model_usage` and maps six kinds of auxiliary work to `aux_` task labels:
 
 - `aux_approval`
 - `aux_title_generation`
@@ -26,9 +21,7 @@ For each `session_model_usage` row with a non-empty `task`, the reporter sends u
 through `revenium meter completion` with `--operation-type AUX` and `--task-type aux_<label>`. Empty tasks mirror main-loop totals. Including them would count that
 spend twice.
 
-If Hermes adds a `session_model_usage.task` value the reporter does not recognize,
-the usage still ships as `--task-type aux_unclassified`. Each install logs one
-warning per distinct unknown value.
+For an unknown `session_model_usage.task`, the reporter uses `--task-type aux_unclassified` and logs one warning per distinct unknown value per install.
 
 ## The step-up, with its caveat
 
@@ -69,29 +62,20 @@ WHERE task != ''
 GROUP BY task;
 ```
 
-Compare auxiliary cost and tokens with the corresponding totals. Check the breakdown
-by task before applying the fleet average to a low-traffic profile.
+Compare auxiliary cost and tokens with the session totals. On low-traffic profiles, check which tasks account for the spend before using the fleet average.
 
 ## The first tick is a catch-up, and here is why
 
 `session_model_usage` keeps cumulative counters for each combination of session,
-model, provider, URL, mode and task. At upgrade, `revenium-aux.ledger` is empty. As
-with a new main-loop session, the reporter subtracts a previous total of zero. The
-first tick therefore reports the entire retained auxiliary history in the current
-guardrail window.
+model, provider, URL, mode and task. When `revenium-aux.ledger` is empty, the reporter subtracts zero from each cumulative total. The first reporting tick can therefore charge the entire retained auxiliary history against the current guardrail window.
 
-That catch-up can trip a hard limit even if traffic has not changed. The usage was
-never reported before. Treating the existing counters as a starting balance would
-discard it. Use later ticks to estimate ongoing spend.
+That catch-up can trip a hard limit even if traffic has not changed. Use later ticks to estimate ongoing spend.
 
-On the first successful auxiliary emission, the reporter logs one `warn` line per
-install. It distinguishes the permanent increase from the historical catch-up and
-points to this guide and the off switch.
+The first successful auxiliary report logs a `warn` line once per install. It distinguishes recurring usage from the historical catch-up and points to this guide and the off switch.
 
 ## Which rules count it, and which do not
 
-Unless you specify a `--filter`, `setup-guardrails.sh` uses `--filter AGENT:IS:${REVENIUM_AGENT_NAME}`. The auxiliary row and the main-loop completion
-share the same `--agent`, so both match the default rule.
+Unless you supply `--filter` or `--filters-json`, `setup-guardrails.sh` uses `--filter AGENT:IS:${REVENIUM_AGENT_NAME}`. Auxiliary and main-loop completions share the same `--agent`, so both match the default rule.
 
 - For `TASK_TYPE`, list the six `aux_*` labels and `aux_unclassified` if you want
   to include all auxiliary usage. A filter on main-loop task types excludes it.
@@ -113,9 +97,7 @@ match on `--agent`, `--organization-name`, `--environment`, `--trace-id`,
 `--trace-type`, the three squad flags and `--agentic-job-id`. Each row uses its own
 `MODEL` and `PROVIDER`. `TASK_TYPE` and `OPERATION_TYPE` differ by design.
 
-This phase does not observe the Revenium-side counter. The Phase 56 live tenant
-check compares the increase in that counter with the metered amount after Revenium
-ingests a matching auxiliary row.
+This local comparison does not observe the Revenium counter. The Phase 56 live tenant check compares the increase in that counter with the metered amount after ingestion.
 
 ## Switching it off
 
@@ -123,11 +105,7 @@ Set `REVENIUM_AUX_METERING=disabled` in `~/.hermes/state/revenium/env` or set
 the `auxMetering` key to `"disabled"` in `config.json`. The environment
 variable takes precedence over the config key when both are set.
 
-With auxiliary metering disabled:
-
-- Zero `--operation-type AUX` completions are shipped, on any tick.
-- No `revenium-aux.ledger` is written.
-- Main-loop metering is byte-identical to what it was before this upgrade.
+With auxiliary metering disabled, the reporter sends no `--operation-type AUX` completions and writes nothing to `revenium-aux.ledger`. The tested main-loop metering arguments remain byte-identical.
 
 On older Hermes builds, a read-only `sqlite_master` query detects the missing
 `session_model_usage` table. The auxiliary pass logs one `info` line explaining why
@@ -139,10 +117,7 @@ during a guardrail cutover. Leave metering on by default to include auxiliary sp
 
 ## Auxiliary ledger growth (out of scope, recorded here so it is not a surprise)
 
-`revenium-aux.ledger` grows without bound. The skill does not automatically prune it
-or the existing ledgers (`revenium-hermes.ledger`, `revenium-jobs.ledger` and
-`revenium-tool-events.ledger`). You run `prune-markers.sh` manually, outside cron.
-It does not prune these ledgers.
+`revenium-aux.ledger` grows without bound. Neither cron nor `prune-markers.sh` prunes it, `revenium-hermes.ledger`, `revenium-jobs.ledger` or `revenium-tool-events.ledger`.
 
 ## What would invalidate this
 

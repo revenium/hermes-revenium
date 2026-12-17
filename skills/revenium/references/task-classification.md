@@ -1,27 +1,25 @@
 # Task Classification — Operational Detail
 
-Use these rules and the `write_marker` snippet for the `## FINAL ACTION — TASK CLASSIFICATION` step in `SKILL.md`.
+Follow `## FINAL ACTION — TASK CLASSIFICATION` in `SKILL.md` for manual markers. These turn rules differ from the plugin's automatic session classification. Check `classifyTasks` consent first. The snippet writes directly to disk and cannot check consent for you.
 
 ## Trigger (binary — no judgment calls)
 
-You **MUST** classify the turn if ANY of these are true:
-- You called any tool other than read-only file inspection. `read_file` alone does not count. `terminal`, `execute_code`, `write_file`, `patch`, `browser_*`, `memory`, `delegate_task`, `search_files`, `process`, `vision_analyze`, etc. ALL count.
-- You produced > 200 words of new content in your response.
-- The user's question required multi-step reasoning.
+You must classify the turn if any of these conditions apply:
+- You called a tool other than `read_file`. This includes `terminal`, `execute_code`, `write_file`, `patch`, `browser_*`, `memory`, `delegate_task`, `search_files`, `process` and `vision_analyze`.
+- You wrote more than 200 words of new content.
+- The question required multiple reasoning steps.
 
-You **MUST** skip the marker write ONLY when ALL of these are true:
-- Your entire response is ≤ 2 sentences.
-- You called zero tools.
+Skip the marker only for a trivial reply of at most two sentences with no tool calls.
 
-Classify borderline turns. If in doubt, treat rule (a), (b) or (c) as triggered.
+Classify borderline turns.
 
 ## Required action sequence
 
-Before your final response, you MUST call `execute_code` with the snippet below. Do not skip it or defer it to the next turn. Check for `markers written: <path>` to confirm the write.
+Before responding on a turn that requires classification, run the snippet in `execute_code`. Confirm that it prints `markers written: <path>`. Do not defer the write to the next turn.
 
-**Step 1: pick a `task_type` label.** Read the live taxonomy at `~/.hermes/state/revenium/task-taxonomy.json` and reuse the closest-fitting existing label. Mint a new `^[a-z][a-z0-9_]{1,47}$` snake_case label only if no existing label fits. Fragmentation (`code_review` vs `code-review`) is permanent. A slightly broad label can be corrected.
+Read `~/.hermes/state/revenium/task-taxonomy.json`. Reuse the closest `task_type` that describes the same work. If none fits, create a snake_case label matching `^[a-z][a-z0-9_]{1,47}$`. Use `code_review`, for example, rather than introducing `code-review`.
 
-Cron rejects these `task_type` values. Never use them:
+Never use these labels as `task_type`:
 
 - `ack`
 - `acknowledgment`
@@ -30,9 +28,11 @@ Cron rejects these `task_type` values. Never use them:
 - `hello`
 - `thanks`
 
-For the full schema, normalization rules and the atomic mint pattern, see `references/task-taxonomy.md`. The seed file ships at `skills/revenium/task-taxonomy.json`; the live mutable copy is at `~/.hermes/state/revenium/task-taxonomy.json`.
+For the full schema, normalization rules and the atomic mint pattern, see `references/task-taxonomy.md`. The seed file is at `skills/revenium/task-taxonomy.json`; the live mutable copy is at `~/.hermes/state/revenium/task-taxonomy.json`.
 
-**Step 2: call `execute_code` with this snippet.** Replace `"code_review"` with the label you picked in Step 1. Make both calls in the same `execute_code` invocation: one with `operation_type="GUARDRAIL"` (the classification span) and one with `operation_type="CHAT"` (the work span). Every substantive turn requires two records. One record or zero records violates the protocol.
+Replace `"code_review"` with your label. Make both calls in the same `execute_code` invocation. Each substantive turn requires a record with `operation_type="GUARDRAIL"` for classification followed by one with `operation_type="CHAT"` for the work.
+
+This example assumes a single active root session in the default home. Verify the session ID before writing. The newest transcript may belong to another session and a `pseudo-` ID cannot link spend to the real one. For a named profile, use its home for both paths. For a subagent, keep its own `sid` and marker file but include the root's `trace_id` and `agentic_job_id` on both records as `SKILL.md` requires. The plugin resolves those IDs automatically when the root job exists.
 
 ```python
 import fcntl, json, os, secrets, time
@@ -85,32 +85,19 @@ print(f"markers written: {marker_path}")
 
 ## Self-check before yielding
 
-Answer these questions just before you respond. If required markers are missing, call `execute_code` with the snippet above now. Do not wait until the next turn.
+Check the triggers again before you respond:
 
-1. Did I call any tool other than `read_file` in this turn? → if yes, markers REQUIRED.
-2. Did I produce > 200 words of new content? → if yes, markers REQUIRED.
-3. Did I just call `execute_code` with the `write_marker` snippet above? → if markers were REQUIRED, YES is the only acceptable answer.
+1. Did you call a tool other than `read_file`, write more than 200 new words or answer a multi-step question?
+2. If so, did you run both `write_marker` calls in `execute_code`? Write any missing markers now.
 
 ## Examples
 
-**Example 1: Clear substantive (CLASSIFY):**
-User asked for a code review. You called `read_file` twice and `terminal` once (for grep). You wrote 12 sentences with suggested changes.
-- Rule (a) triggered: `terminal` is a non-read-only tool.
-- Required action: `write_marker("code_review", "GUARDRAIL")` then `write_marker("code_review", "CHAT")`.
+For a code review, you called `read_file` twice and `terminal` once for grep. You wrote 12 sentences of feedback. Using `terminal` triggers classification regardless of response length. Call `write_marker("code_review", "GUARDRAIL")` then `write_marker("code_review", "CHAT")`.
 
-**Example 2: Clear trivial (SKIP):**
-User typed "what is 2+2?" You replied "4." in one sentence. No tools called.
-- All skip conditions met: ≤ 2 sentences AND zero tools.
-- Required action: NONE. No marker written.
+The user asked "what is 2+2?" You answered "4." without tools. Skip the markers.
 
-**Example 3: Borderline classify (CLASSIFY):**
-User asked you to explain POSIX O_APPEND atomicity. You wrote a five-paragraph response covering the kernel guarantee, macOS vs Linux behavior and the additional flock recommendation. No tools were called.
-- Rule (b) triggered: > 200 words of new content.
-- Required action: `write_marker("posix_append_atomicity_explainer", "GUARDRAIL")` then `write_marker("posix_append_atomicity_explainer", "CHAT")`.
+You explained POSIX O_APPEND atomicity in five paragraphs covering the kernel guarantee, macOS vs Linux behavior and when to use flock. Even without tools, the response exceeded 200 words. Call `write_marker("posix_append_atomicity_explainer", "GUARDRAIL")` then `write_marker("posix_append_atomicity_explainer", "CHAT")`.
 
-**Example 4: Borderline skip (SKIP):**
-User said "good morning, can you confirm you're ready?" You replied "Good morning, ready when you are." over two short lines. No tools called.
-- All skip conditions met: ≤ 2 sentences AND zero tools.
-- Required action: NONE.
+The user said "good morning, can you confirm you're ready?" You replied "Good morning, ready when you are." over two lines without tools. Skip the markers.
 
-Writing a marker on a clear-skip turn pollutes the taxonomy. Skipping a marker on a clear-classify turn breaks attribution.
+Markers for greetings add noise to the taxonomy. Missing markers can leave substantive work unattributed.

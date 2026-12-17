@@ -6,8 +6,9 @@ field work and receive best-effort support. Open an issue, send a pull request o
 
 ## What this repo is
 
-The Hermes Agent skill lives in `skills/revenium/`. The rest of the repository packages,
-documents and tests it. You don't need a build step or a separate application runtime.
+`skills/revenium/` packages both the Hermes Agent skill and the native `revenium`
+plugin. The skill installer schedules `cron.sh` in the user's crontab. The native
+plugin runs it inside Hermes. Changes to the scripts affect both installations.
 
 Read [`CLAUDE.md`](CLAUDE.md) before changing anything under `skills/`. It explains the
 architecture, coding conventions and why the tests enforce each invariant.
@@ -24,15 +25,17 @@ cd hermes-revenium
 python3 -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
-The full suite takes a few minutes. While editing, you can run a single class or method:
+To run a single class or method:
 
 ```bash
 python3 -m unittest tests.test_repository.RepositoryTests
 python3 -m unittest tests.test_repository.RepositoryTests.test_runtime_paths_are_hermes_native
 ```
 
-To try a change on a real host, install from your clone. This copies
-`skills/revenium/` into `~/.hermes/skills/revenium/` and runs the bundled installer:
+To test the skill installer on a disposable host, unset `HERMES_HOME` and run
+this from your clone. It copies `skills/revenium/` into `~/.hermes/skills/revenium/`
+and runs the bundled installer. Setup can change credentials, budget rules, hooks
+and the crontab. It also attempts to restart the gateway.
 
 ```bash
 bash install.sh
@@ -54,10 +57,14 @@ intentionally change argv, update the corresponding fixture in the same commit.
 Check new CLI flags with `supports_flag` from `common.sh`. If the check fails, omit the
 flag so older versions of the `revenium` CLI keep metering as before.
 
-Every in-session error must fail open. A missing or corrupt status file, invalid JSON or
+Halt checks must fail open. A missing or corrupt status file, invalid JSON or
 any other error means "not halted". An enforcement failure must never block the agent.
 
 Only `clear-halt.sh` may set `halted` back to false.
+
+Treat missing consent as a denial. The native plugin reads its consent settings
+on every hook. Cache credentials only. Don't overwrite installer consent unless
+the operator runs `hermes revenium consent adopt`.
 
 Preserve each script's `set` flags. `common.sh` and `hermes-report.sh` use
 `-uo pipefail` so a failure on one item doesn't stop reporting or logging for the
@@ -78,17 +85,18 @@ For each new script in `skills/revenium/scripts/`:
 
 Before changing the classifier or event spool, check the payload that
 `api_event_spool.py` expects in [`docs/plugin-interface.md`](docs/plugin-interface.md).
-The measurements explain why a prompt section misses mid-session halts, why we
-rejected two alternatives and what `tests/test_phase29_no_session_reset_change.py`
-protects.
+The probe explains why a prompt section misses mid-session halts and why
+`tests/test_phase29_no_session_reset_change.py` protects the user's reset policy.
+Check changes to the native plugin against `tests/test_marketplace_plugin.py`
+and `tests/test_consent_gates.py`.
 
 ## Style
 
 Match the neighboring files. The repository has no linter or formatter.
 
-- 2-space indent in Bash, 4-space in Python. LF endings, trailing newline.
+- Indent Bash with two spaces and Python with four. Use LF and end files with a newline.
 - Quote and brace every expansion: `"${STATE_DIR}"`, `"${cmd[@]}"`.
-- `[[ ... ]]` for conditionals, always.
+- Use `[[ ... ]]` for conditionals.
 - Resolve `SCRIPT_DIR` from `BASH_SOURCE[0]`, never `$0`.
 - Build long CLI invocations as arrays; append optional flags conditionally.
 - Explain decisions in comments. Preserve measurements and the reasons for rejecting

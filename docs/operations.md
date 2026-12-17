@@ -2,15 +2,13 @@
 
 [← Documentation index](README.md)
 
-Run these scripts from `~/.hermes/skills/revenium/scripts/`. On a multi-profile host,
-specify `--profile <name>` where supported. Otherwise you may be checking the default
-home instead of the affected profile. See [the fleet guide](fleet.md).
+These scripts manage a skill install. Run them from `~/.hermes/skills/revenium/scripts/`. Specify `--profile <name>` where supported or check `HERMES_HOME` first. See [the fleet guide](fleet.md).
 
 ## Start here
 
-`diagnose.sh` checks credentials, cron, ledgers and the settle gate without changing
-state. It also reports plugin and hook status and summarizes each profile. See section
-10 for auxiliary usage.
+For the `revenium` plugin, run `hermes revenium status` to check consent, credentials, hook ownership and the last reporting run. The first hook starts a scheduler for the profile. It checks for work after five seconds and waits a minute between runs. Unloading the plugin stops future runs.
+
+For a skill install, `diagnose.sh` checks credentials, cron, ledgers and the settle gate without changing state. It also reports plugin and hook status. Section 10 covers auxiliary usage.
 
 ```bash
 bash ~/.hermes/skills/revenium/scripts/diagnose.sh
@@ -25,14 +23,15 @@ also run individual stages.
 
 | Command | What it does |
 |---|---|
-| `cron.sh` | One full tick: plugin health, completion metering, guardrails, tool events, API events, drain status |
-| `hermes-report.sh` | Completion metering only: reads `state.db`, splits deltas across markers |
-| `guardrail-check.sh` | Guardrail evaluation only: refreshes `guardrail-status.json` |
-| `tool-event-report.sh` | Ship unledgered tool events |
-| `api-event-report.sh` | Ship unledgered API events (the event-metering path) |
-| `drain-status.sh` | Maintain the cutover drain gate |
-| `plugin-status.sh` | Report classifier registration health; alert-only, never repairs |
-| `hooks-status.sh` | Report whether the hooks are registered *and* firing |
+| `cron.sh` | Checks plugin health, runs the reporters and budget checks, then updates drain status. |
+| `hermes-report.sh` | Reads `state.db`, splits usage across markers and reports completions, job outcomes and auxiliary usage. |
+| `guardrail-check.sh` | Refreshes `guardrail-status.json`. |
+| `tool-event-report.sh` | Reports tool events missing from the ledger. |
+| `api-event-report.sh` | Processes API events locally in shadow mode or sends them in live mode. |
+| `outcome-metrics-report.sh` | Appends eligible assessment metrics when the CLI supports `jobs outcome-metrics`. |
+| `drain-status.sh` | Checks whether old sessions have drained before a metering cutover. |
+| `plugin-status.sh` | Reports classifier registration problems without repairing them. |
+| `hooks-status.sh` | Checks registration and evidence of hook activity. |
 
 Scripts can check the exit code from `hooks-status.sh`: `0` means the hooks are firing,
 `1` means they aren't registered and `2` means they're registered but inactive.
@@ -41,13 +40,17 @@ Scripts can check the exit code from `hooks-status.sh`: `0` means the hooks are 
 
 | Command | What it does |
 |---|---|
-| `clear-halt.sh` | Clear a halt for all rules or use `--rule-id <id>` for one rule. Halts never clear automatically. If the rule still blocks usage at the next cron tick, the agent halts again. |
-| `prune-markers.sh` | Remove marker files older than 30 days, eligible job-assessment sidecars older than `REVENIUM_ASSESSMENT_RETENTION_DAYS` (default 90 days) and the `.warn`, `.fallback-warn`, `.outcome-warn` and `.probe-warn` sentinels. Locked assessment corrections are skipped. `.aux-warn` is not pruned because it contains only the `notice-step-up` file and one file per unrecognized `task`, so it is bounded by the auxiliary vocabulary rather than traffic. `--dry-run` previews the result. Run this command periodically; cron does not run it. |
+| `clear-halt.sh` | Clear all halts or use `--rule-id <id>` for one rule. A saved `windowKey` prevents another halt for that rule in the same window. Without a key, the next check can halt the agent again. |
+| `prune-markers.sh` | Preview with `--dry-run`. Run periodically by hand to remove eligible markers and event files (default 30 days), old API ledger entries and unlocked assessments (`REVENIUM_ASSESSMENT_RETENTION_DAYS`, default 90 days). Cron never runs it. |
 | `install-cron.sh` / `uninstall-cron.sh` | Manage the per-minute crontab entry |
 | `install-hooks.sh` / `uninstall-hooks.sh` | Manage the three shell hooks in `config.yaml` |
 | `install-plugin.sh` | Copy the classifier into `~/.hermes/plugins/` and restart the gateway |
-| `setup-guardrails.sh` | Create the budget rules |
-| `correct-assessment.sh` | Append a correction to a job's value assessment. Requires `--job-id`, `--value`, `--currency` and `--reason`; `--value-low` and `--value-high` are optional and default to equal bounds. The command adds a line to the local sidecar and a remote revision through `revenium jobs outcome-update`; the original stays readable and byte-identical. `--dry-run` previews without writing. Only an operator runs this command. It exits non-zero if the `revenium` CLI lacks `jobs outcome-update`. |
+| `setup-guardrails.sh` | Creates or reuses a budget rule. Use `--interactive` to replace existing rules. Cancel at the existing-rule prompt to leave them unchanged. |
+| `correct-assessment.sh` | Use `--job-id`, `--value`, `--currency` and `--reason` to append a local correction and a remote revision. Optional `--value-low` and `--value-high` default to the stated value. Preview with `--dry-run`. |
+
+Only an operator should run `correct-assessment.sh`. It sends the reason to Revenium and leaves the original assessment intact. It exits nonzero if the CLI does not support `revenium jobs outcome-update`.
+
+Pruning also removes eligible `.warn`, `.fallback-warn`, `.outcome-warn` and `.probe-warn` files. It leaves `.aux-warn` alone. That directory holds `notice-step-up` and one file per unrecognized `task`.
 
 ## Reading the state
 
@@ -58,7 +61,7 @@ crontab -l | grep hermes-revenium-metering                  # is the cron instal
 ```
 
 The four append-only ledgers below track reports to prevent duplicates. The last command
-shows captured tool calls, which may not have shipped yet.
+shows captured tool calls that may still be waiting for the reporter.
 
 ```bash
 tail -n 20 ~/.hermes/state/revenium/revenium-hermes.ledger       # completions
@@ -70,11 +73,9 @@ cat        ~/.hermes/state/revenium/tool-events/<sid>.jsonl      # captured tool
 
 ## Two failure modes worth knowing first
 
-If `guardrail-status.json` is missing, cron may never have run. Run `cron.sh` once by
-hand to create the snapshot.
+Check `bash ~/.hermes/skills/revenium/scripts/consent.sh status` first. If `enforceBudgets` is on and `ruleIds` is populated but `guardrail-status.json` is missing, run `cron.sh` once and check the log.
 
-If `tool-events/` stays empty while Hermes runs tools, run `hooks-status.sh`. If it
-returns `2`, check whether you approved the hooks in `hermes chat`.
+If `collectUsage` is on and `tool-events/` stays empty while Hermes runs tools, run `hooks-status.sh`. If it returns `2`, check whether you approved the hooks in `hermes chat`.
 
 More failure modes are in
 [`references/troubleshooting.md`](../skills/revenium/references/troubleshooting.md).
@@ -96,9 +97,9 @@ accumulates in a long session. The automated suite doesn't cover this.
 
 ## Uninstalling
 
-Back up any state you need, including the ledgers. These commands remove Revenium cron entries
-for **all profiles**, uninstall hooks and delete the default home's skill and state
-directory. They leave the classifier in `~/.hermes/plugins/`.
+Back up the state and ledgers before deleting anything. Removing the ledgers can cause a reinstall to report old usage again. For a plugin install, `hermes plugins remove revenium` leaves the state directory in place. Restart the serving process to unload the plugin.
+
+For a skill install, run `hermes plugins disable revenium-classifier` for each affected profile and restart its serving process. With `HERMES_HOME` set to the default home, the following commands remove cron entries for **all profiles**, unregister the default hooks and delete the shared skill and default state. They leave the classifier files in `~/.hermes/plugins/`. Remove named profiles' hooks separately before deleting the shared scripts.
 
 ```bash
 bash ~/.hermes/skills/revenium/scripts/uninstall-cron.sh
