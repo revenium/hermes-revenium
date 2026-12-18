@@ -18,8 +18,8 @@ from .classifier_loader import load_classifier_package
 from .hook_bridge import run_hook_script
 from .scheduler import PipelineScheduler, TickPlan
 from .settings import CONSENT_SETTINGS, Credentials, consent_from_settings, resolve_credentials
-from .state import (StatePaths, current_hermes_home, read_json, resolve_paths, sync_consent,
-                    write_json_atomic)
+from .state import (StatePaths, current_hermes_home, read_json, resolve_paths, script_base_env,
+                    sync_consent, write_json_atomic)
 
 logger = logging.getLogger("revenium_hermes")
 
@@ -307,7 +307,7 @@ class ReveniumPlugin:
         argv += ["--interactive"] if interactive else ["--hard-limit", str(hard_limit), "--period", str(period)]
         if getattr(args, "shadow_mode", False):
             argv.append("--shadow-mode")
-        env = {**os.environ, **credentials.env, **paths.script_env()}
+        env = {**script_base_env(), **credentials.env, **paths.script_env()}
         code, outcome = self._run_setup_script(argv, env)
         if code != 0 or outcome != SETUP_COMPLETED:
             return code

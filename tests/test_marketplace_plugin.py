@@ -959,6 +959,12 @@ class BudgetsActionTests(PluginHarness):
         self.assertNotIn("stdout", kwargs)
         self.assertNotIn(SECRET, " ".join(argv) + out)
 
+    def test_budgets_run_the_setup_script_without_the_hosts_bash_env_file(self):
+        with mock.patch.dict(os.environ, {"BASH_ENV": str(self.tmp / "rc"), "BASH_FUNC_revenium%%": "() { :; }"}):
+            _, _, runner = self.budgets(hard_limit="50", period="MONTHLY")
+        env = runner.calls[0][1]["env"]
+        self.assertEqual([], [name for name in ("BASH_ENV", "BASH_FUNC_revenium%%") if name in env])
+
     def test_a_named_profile_creates_its_rules_under_its_own_agent_name(self):
         work = self.tmp / "profiles" / "work"
         runner = self.Runner()
@@ -1266,6 +1272,16 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(str(self.paths.state_dir), env["REVENIUM_STATE_DIR"])
         self.assertNotIn(SECRET, (self.paths.state_dir / "plugin-runtime.json").read_text())
 
+    def test_a_tick_drops_shell_startup_files_and_exported_functions_from_its_environment(self):
+        plan = self.scheduler_mod.TickPlan(True, "", {"REVENIUM_API_KEY": SECRET})
+        inherited = {"BASH_ENV": str(self.tmp / "rc"), "ENV": str(self.tmp / "rc"),
+                     "BASH_FUNC_revenium%%": "() { echo hijacked; }", "LANG": "C.UTF-8"}
+        with mock.patch.dict(os.environ, inherited):
+            self.make(plan).tick()
+        _, env = self.runs[0]
+        self.assertEqual([], [name for name in ("BASH_ENV", "ENV", "BASH_FUNC_revenium%%") if name in env])
+        self.assertEqual(("C.UTF-8", SECRET), (env["LANG"], env["REVENIUM_API_KEY"]))
+
     def test_a_second_process_skips_a_tick_another_ran_under_50_seconds_ago(self):
         plan = self.scheduler_mod.TickPlan(True, "", {})
         self.state_mod.write_json_atomic(self.paths.plugin_runtime_file, {"lastTickStartedAt": 9_951.0})
@@ -1316,6 +1332,16 @@ class HookStderrTests(unittest.TestCase):
         self.assertIn("ok[31m red end", messages[0])
         self.assertTrue(all(len(m) <= 500 + len("revenium: pre_llm_call.sh: ") for m in messages))
         self.assertTrue(any(m.endswith("x" * 500) for m in messages))
+
+    def test_a_hook_script_runs_without_the_hosts_bash_env_file_or_exported_functions(self):
+        ran = self.tmp / "bash-env-ran"
+        rc = self.tmp / "rc"
+        rc.write_text(f'touch "{ran}"\n')
+        body = (f'state=clean\n[ -e "{ran}" ] && state=bash-env-ran\n'
+                'declare -F revenium >/dev/null && state="$state+function-imported"\n'
+                'printf \'{"context": "%s"}\\n\' "$state"\n')
+        with mock.patch.dict(os.environ, {"BASH_ENV": str(rc), "BASH_FUNC_revenium%%": "() { echo hijacked; }"}):
+            self.assertEqual({"context": "clean"}, self.run_script(body))
 
     def test_a_silent_hook_logs_nothing(self):
         with captured_logs("revenium_hermes", logging.WARNING) as records:

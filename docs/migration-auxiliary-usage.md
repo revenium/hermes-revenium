@@ -103,7 +103,8 @@ This local comparison does not observe the Revenium counter. The Phase 56 live t
 
 Set `REVENIUM_AUX_METERING=disabled` in `~/.hermes/state/revenium/env` or set
 the `auxMetering` key to `"disabled"` in `config.json`. The environment
-variable takes precedence over the config key when both are set.
+variable takes precedence over the config key when both are set. The native
+plugin does not read the `env` file, so use the `config.json` key there.
 
 With auxiliary metering disabled, the reporter sends no `--operation-type AUX` completions and writes nothing to `revenium-aux.ledger`. The tested main-loop metering arguments remain byte-identical.
 
