@@ -6,7 +6,9 @@
 
 </div>
 
-If you ask [Hermes](https://hermes-agent.nousresearch.com) to fix a failing test, the cost of the fix includes the attempts that didn't work. [Revenium](https://www.revenium.ai) groups the model calls it can attribute to the job, including retries and work Hermes delegates to subagents. You can compare that cost across jobs and set a budget for unattended work.
+Suppose you ask [Hermes](https://hermes-agent.nousresearch.com) to prepare a brief before each customer call. For an existing customer, it might only need to check what's changed since the last meeting. For a new prospect, it might spend most of its time digging through annual reports and earnings calls. How much did you spend on research this week? Which briefs cost the most?
+
+With classification and reporting enabled, [Revenium](https://www.revenium.ai) groups spend by task type, such as `research`. Open the job for tomorrow's brief to see which model calls Revenium attributed to it, including retries and calls from subagents.
 
 This is a [Revenium Labs](https://github.com/revenium/.github/blob/main/LABS.md) beta. [Support is best effort](#support).
 
@@ -14,6 +16,34 @@ This is a [Revenium Labs](https://github.com/revenium/.github/blob/main/LABS.md)
 [![Secret Scan](https://github.com/revenium/hermes-revenium/actions/workflows/secret-scan.yml/badge.svg)](https://github.com/revenium/hermes-revenium/actions/workflows/secret-scan.yml)
 
 ## Quick start
+
+The native `revenium` plugin runs inside Hermes. The [skill installer](#skill-installation) runs the reporting worker through cron, even when Hermes is closed. Choose one.
+
+### The Hermes plugin
+
+**The plugin isn't in the Hermes Marketplace yet.** To start today, use the [skill installer](#skill-installation). Once Hermes lists `revenium`, run these commands on Hermes 0.21.5 or later:
+
+```bash
+hermes plugins install revenium
+hermes plugins enable revenium
+hermes plugins config revenium
+```
+
+On a fresh install, all six permissions default to off. You can record usage locally without a Revenium account. Classification sends session excerpts to your model provider and can incur charges. Reporting can include usage from before you opted in. Review [what leaves the host](#what-leaves-the-host) before you enable either setting.
+
+To track the cost of the briefs in the example, put Bash, Python 3, `sqlite3` and the [Revenium CLI](https://github.com/revenium/revenium-cli) on the gateway's `PATH`. Enter your Revenium API key, Team ID, Tenant ID and User ID in the plugin settings. Enable `collect_usage`, `classify_tasks` and `report_to_revenium`. Restart the gateway or session to load the plugin.
+
+### Verify the installation
+
+Run a task in the configured profile. The first hook starts the worker. Leave Hermes running through the next reporting cycle and check the worker's status:
+
+```bash
+hermes revenium status
+```
+
+Look for the matching transaction in Revenium. A local record only confirms capture. The [plugin guide](skills/revenium/README.md) covers [budgets](skills/revenium/README.md#budgets) and [existing skill installs](skills/revenium/README.md#with-the-skill-install).
+
+### Skill installation
 
 You'll need [Hermes Agent](https://hermes-agent.nousresearch.com/docs/), Git, Bash, Python 3, `sqlite3` and the [Revenium CLI](https://github.com/revenium/revenium-cli) on macOS or Linux. On macOS, install the CLI with `brew install revenium/tap/revenium`. Have your [Revenium API key](https://app.revenium.ai/connections), Team ID, Tenant ID and User ID handy.
 
@@ -28,17 +58,9 @@ bash ~/.hermes/skills/revenium/references/bootstrap.sh
 
 Append `--shadow-mode` to the second command to create rules that report usage without blocking calls. If setup reports that it reused a rule, check that rule's settings separately.
 
-### Verify the installation
-
 1. Start a Hermes session and approve the hooks when prompted. They won't run until you do.
 2. Have Hermes run a tool. For the default profile, run `bash ~/.hermes/skills/revenium/scripts/hooks-status.sh` in your terminal. Exit code `0` means the hooks are registered and the tool hook recorded activity in the last hour.
 3. If you enabled recording and reporting, check Revenium for the tool name and time after the next worker cycle. A local event confirms capture only. If the transaction is missing, [check the worker](docs/operations.md).
-
-### The Hermes plugin
-
-If you want Hermes to run the worker, install the `revenium` plugin instead of running the two commands above. The [plugin README](skills/revenium/README.md) covers installation from `skills/revenium/` on Hermes 0.21.5 or later. The plugin calls the same scripts through native hooks. Its worker needs a turn in the profile before it can report and stops when Hermes exits. Use the skill installer if you need reporting to continue while Hermes is down.
-
-Run `hermes revenium status` to check the plugin configuration. Run a turn with recording and reporting enabled and check for the matching transaction in Revenium while Hermes is still running. Use `hermes revenium budgets` to configure rules. Cancelling setup doesn't enable autonomous mode.
 
 ## What happens at the budget limit?
 
@@ -53,8 +75,6 @@ halted=false  {}
 halted=true  {"action": "block"}
 ```
 
-![The tool hook allows a request, then blocks it after a simulated budget halt](assets/guardrail.gif)
-
 With budget enforcement enabled in autonomous mode, the worker sets `halted` when an enforcing rule blocks. The tool hook checks the last snapshot. The model hook adds a halt instruction to the model's context. Neither interrupts a request in flight. Spend can exceed the limit between checks. If the snapshot is missing or unreadable, the tool hook allows the call.
 
 ## Reading a job
@@ -63,7 +83,7 @@ The classifier infers where a job starts and ends. The reporter links model call
 
 [Auxiliary calls](docs/migration-auxiliary-usage.md) such as context compression and title generation count by default. If you just upgraded, the same workload can show more spend.
 
-A passing test tells you the fix worked for that case. It doesn't tell you how much engineering time you saved. [Job value estimation](docs/value-overview.md) is experimental and off by default. For eligible successful jobs, the reporter sends the low estimate as `--outcome-value` and includes the [full range](docs/value-and-roi.md) in metadata.
+You can measure what the brief cost. How much time it saved you depends on how much of the research you would have done yourself. [Job value estimation](docs/value-overview.md) is experimental and off by default. For eligible successful jobs, the reporter sends the low estimate as `--outcome-value` and includes the [full range](docs/value-and-roi.md) in metadata.
 
 ## What leaves the host
 
@@ -71,53 +91,11 @@ You opt in separately to recording, classification, reporting, subscriber identi
 
 With classification on, session excerpts go to your configured model provider to name tasks and jobs. Your provider may charge for these calls. Value estimation also sends excerpts to a model. With reporting on, the worker uses the Revenium CLI to send token counts, session titles, task labels, job names, failure reasons and tool events. Titles, job names, failure reasons and tool errors can contain text from your work. [Privacy and consent](docs/privacy.md) describes the fields, where they're stored and which permissions control them.
 
-## Architecture
-
-<div align="center">
-
-<img src="assets/hermes-revenium-architecture.png" alt="Skill installation: Hermes records usage locally and cron reports it to Revenium and refreshes the budget snapshot" width="1400">
-
-[Open full-size diagram](assets/hermes-revenium-architecture.png) · [SVG source](assets/hermes-revenium-architecture.svg)
-
-</div>
-
-<details>
-<summary>Mermaid source</summary>
-
-```mermaid
-flowchart LR
-    subgraph Hermes["Hermes Agent"]
-        direction TB
-        Runtime["Agent runtime"]
-        Plugin["Classifier plugin<br/>tasks, jobs, API usage"]
-        Hooks["Shell hooks<br/>budget enforcement, tool capture"]
-        DB[("state.db<br/>sessions and token usage")]
-
-        Runtime --> Plugin
-        Runtime --> Hooks
-        Runtime --> DB
-    end
-
-    State["Local file bus<br/>markers · event spools · config<br/>taxonomies · ledgers · budget snapshot"]
-    Pipeline["Cron pipeline<br/>+ Revenium CLI"]
-    Platform["Revenium platform<br/>metering · jobs and ROI<br/>budget guardrails"]
-
-    Plugin -->|classify + spool| State
-    Hooks -->|tool events| State
-    DB -->|usage| Pipeline
-    State -->|events + settings| Pipeline
-    Pipeline -->|meter + report| Platform
-
-    Platform -.->|budget state| Pipeline
-    Pipeline -.->|snapshot| State
-    State -.->|enforce| Hooks
-```
-
-</details>
-
 ## What's actually installed
 
-The diagram shows the skill installation. The [classifier plugin](skills/revenium/plugins/revenium-classifier/README.md) alone can't report usage to Revenium or enforce budgets. The [full installation](docs/installation.md) adds the worker and hooks. The [`revenium` plugin](skills/revenium/README.md) runs both from inside Hermes instead. The skill tells Hermes how to check for a halt if the hooks aren't available.
+The [native plugin](skills/revenium/README.md) runs its hooks and worker inside Hermes. It doesn't add a crontab entry or register separate shell hooks. Its worker stops when Hermes exits.
+
+The [skill installer](docs/installation.md) installs the [classifier](skills/revenium/plugins/revenium-classifier/README.md), shell hooks and a cron job. The classifier alone can't report usage or enforce budgets.
 
 ## Documentation
 

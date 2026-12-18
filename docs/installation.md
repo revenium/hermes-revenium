@@ -2,19 +2,19 @@
 
 [← Documentation index](README.md)
 
-For per-minute reporting even when Hermes isn't running, use Option 1. `hermes skills install` downloads the skill. The bootstrap installs the classifier plugin, registers shell hooks and schedules metering. See [What's actually installed](../README.md#whats-actually-installed).
-
-If you copy the skill yourself, follow [Set up guardrails, cron and
-hooks](#set-up-guardrails-cron-and-hooks). Publishing the skill makes it discoverable
-but doesn't install it on a host.
+The native `revenium` plugin runs its worker inside Hermes. If you need reporting while Hermes is closed, use the [skill installer](#skill-installation). You don't need both. See [What's actually installed](../README.md#whats-actually-installed).
 
 ## Install paths
 
 ### The Hermes plugin
 
-`skills/revenium/` also packages the `revenium` plugin. It isn't listed in the Hermes catalog yet. Once listed, `hermes plugins install revenium` will install it without the bootstrap, a crontab entry or shell hooks in `config.yaml`. The first hook for a profile starts its reporting thread. When Hermes exits, the thread stops. See the [plugin README](../skills/revenium/README.md) for setup.
+Hermes hasn't listed `revenium` in the Marketplace yet. Once listed, follow the [plugin guide](../skills/revenium/README.md#install) to install it and choose what to record. Run a task in the profile and [check the worker](../skills/revenium/README.md#check-it). The plugin doesn't need the bootstrap script, a crontab entry or separate shell hooks.
 
-### Option 1: `hermes skills install` (recommended)
+## Skill installation
+
+Use this path to start today. The rest of this page covers the skill. If you copy it yourself, follow [Set up guardrails, cron and hooks](#set-up-guardrails-cron-and-hooks).
+
+### Option 1: `hermes skills install`
 
 Run both commands from the default profile. Check `HERMES_HOME` first. If it points to a named profile, the second command can replace that profile's plugin with the default profile's copy. Use the [fleet instructions](fleet.md) for named profiles.
 
