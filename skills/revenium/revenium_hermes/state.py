@@ -62,6 +62,17 @@ class StatePaths:
                 "REVENIUM_AGENT_NAME": self.agent_name}
 
 
+# bash runs the file BASH_ENV names (sh: ENV) before any script, and imports
+# exported functions, which can shadow revenium or python3. None of that comes
+# from Hermes, so the plugin's scripts start without it.
+_SHELL_STARTUP_VARS = ("BASH_ENV", "ENV")
+
+
+def script_base_env() -> dict:
+    return {name: value for name, value in os.environ.items()
+            if name not in _SHELL_STARTUP_VARS and not name.startswith("BASH_FUNC_")}
+
+
 def _process_home() -> Path:
     return Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes")
 

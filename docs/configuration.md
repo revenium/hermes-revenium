@@ -115,8 +115,11 @@ The full schema, including the shipped non-LLM classifier fixture, is in
 
 ## Environment variables
 
-`scripts/common.sh` defines the defaults below. At the start of each tick, cron sources
-`~/.hermes/state/revenium/env` if it exists.
+`scripts/common.sh` defines the defaults below. On a crontab install, `cron.sh` sources
+`~/.hermes/state/revenium/env` at the start of each tick if it exists. The native plugin
+never reads that file: its ticks take credentials and paths from Hermes, and a shell file
+there could run commands and override them. Plugin users set these values in the
+environment of the Hermes process or, where one exists, through the `config.json` key.
 
 ### Identity
 
