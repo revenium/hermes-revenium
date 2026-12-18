@@ -1,6 +1,8 @@
 # Revenium for Hermes Agent
 
-If Hermes retries a build four times before a test passes, what did the fix cost? [Revenium](https://www.revenium.ai) groups the calls it can attribute to the job, including failed attempts. You can also set a budget for unattended work.
+Suppose you ask [Hermes](https://hermes-agent.nousresearch.com) to prepare a brief before each customer call. For an existing customer, it might only need to check what's changed since the last meeting. For a new prospect, it might spend most of its time digging through annual reports and earnings calls. How much did you spend on research this week? Which briefs cost the most?
+
+With classification and reporting enabled, [Revenium](https://www.revenium.ai) groups spend by task type, such as `research`. Open the job for tomorrow's brief to see which model calls Revenium attributed to it, including retries and calls from subagents.
 
 This [Revenium Labs](https://github.com/revenium/.github/blob/main/LABS.md) beta has best-effort support.
 
@@ -19,7 +21,7 @@ All six switches default to off on a fresh install. If you already use the skill
 
 ## Install
 
-The [skill installer](https://github.com/revenium/hermes-revenium/blob/main/README.md) is available now. Once Hermes lists the plugin, use these commands with Hermes 0.21.5 or later:
+The native plugin runs inside Hermes. It isn't in the Hermes Marketplace yet. To start today or keep reporting while Hermes is closed, use the [skill installer](https://github.com/revenium/hermes-revenium/blob/main/README.md#skill-installation). Once Hermes lists `revenium`, run these commands on Hermes 0.21.5 or later:
 
 ```bash
 hermes plugins install revenium
@@ -29,9 +31,9 @@ hermes plugins config revenium
 
 For reporting or budgets, put `bash`, `python3`, `sqlite3` and the [Revenium CLI](https://github.com/revenium/revenium-cli) on the gateway's `PATH`. On macOS, install the CLI with `brew install revenium/tap/revenium`.
 
-Enter your [API key](https://app.revenium.ai/connections), Team ID, Tenant ID and User ID in the plugin settings. Hermes stores the key in the profile's `.env`. Leave the API URL blank to use the CLI default. An override needs the full path, for example `https://api.revenium.ai/profitstream`. A missing `/profitstream` can cause "Resource not found" errors.
+For reporting or budgets, enter your [API key](https://app.revenium.ai/connections), Team ID, Tenant ID and User ID in the plugin settings. Hermes stores the key in the profile's `.env`. Leave the API URL blank to use the CLI default. An override needs the full path, for example `https://api.revenium.ai/profitstream`. A missing `/profitstream` can cause "Resource not found" errors.
 
-Review [what leaves this machine](#what-leaves-this-machine) before enabling reporting. Restart the gateway or session to load the plugin.
+To track research costs, review [what leaves this machine](#what-leaves-this-machine) before enabling `collect_usage`, `classify_tasks` and `report_to_revenium`. Restart the gateway or session to load the plugin.
 
 ## Check it
 

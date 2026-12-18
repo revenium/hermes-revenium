@@ -4,9 +4,9 @@
 
 ## Getting started
 
-1. [Install the skill and runtime](installation.md) for reporting through cron or choose the native `revenium` plugin below. If you use [multiple profiles](fleet.md), check each profile separately.
-2. [Configure reporting and guardrails](configuration.md). Review [privacy and consent](privacy.md) and [subscriber attribution](subscriber-attribution.md) before associating activity with individual users.
-3. [Verify the installation](operations.md). If you're updating an existing host, follow the [upgrade instructions](upgrading.md).
+1. Choose the [native plugin](../skills/revenium/README.md) for reporting inside Hermes or the [skill installer](installation.md#skill-installation) for cron. Until Hermes lists the plugin, use the skill installer.
+2. Review [privacy and consent](privacy.md) before enabling reporting or [subscriber attribution](subscriber-attribution.md).
+3. [Check the plugin](../skills/revenium/README.md#check-it) or [verify the skill install](installation.md#verify-the-install). Check each [profile](fleet.md) separately.
 
 ## Installed files
 
