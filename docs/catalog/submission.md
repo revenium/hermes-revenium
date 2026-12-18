@@ -2,7 +2,7 @@
 
 [← Documentation index](../README.md)
 
-Copy [`revenium.yaml`](revenium.yaml) to `plugin-catalog/revenium.yaml` in `NousResearch/hermes-agent`. It pins `skills/revenium` at `c77de27a7f791f268c19bcababf6bd971fdf6541` (version 1.0.0). If you change any packaged files, including the README or manifest, repin the entry to the published commit and validate that exact tree before opening the PR.
+Copy [`revenium.yaml`](revenium.yaml) to `plugin-catalog/revenium.yaml` in `NousResearch/hermes-agent`. It pins `skills/revenium` at `6c901a2d82eb1edbc27d4b15f0a4ae1b7d095760` (version 1.0.0). If you change any packaged files, including the README or manifest, repin the entry to the published commit and validate that exact tree before opening the PR.
 
 [Catalog rules reviewed at `821eadfc`](https://github.com/NousResearch/hermes-agent/blob/821eadfc3eb4eb4c6810ccdd4f531cf679884482/plugin-catalog/README.md).
 
