@@ -6,7 +6,9 @@
 
 </div>
 
-If you ask [Hermes](https://hermes-agent.nousresearch.com) to fix a failing test, the cost of the fix includes the attempts that didn't work. [Revenium](https://www.revenium.ai) groups the model calls it can attribute to the job, including retries and work Hermes delegates to subagents. You can compare that cost across jobs and set a budget for unattended work.
+Suppose you ask [Hermes](https://hermes-agent.nousresearch.com) to prepare a brief before each customer call. For an existing customer, it might only need to check what's changed since the last meeting. For a new prospect, it might spend most of its time digging through annual reports and earnings calls. How much did you spend on research this week? Which briefs cost the most?
+
+With classification and reporting enabled, [Revenium](https://www.revenium.ai) groups spend by task type, such as `research`. You can also open an individual job, like the brief for tomorrow's call, and see which model calls Revenium attributed to it, including retries and calls from subagents.
 
 This is a [Revenium Labs](https://github.com/revenium/.github/blob/main/LABS.md) beta. [Support is best effort](#support).
 
@@ -63,57 +65,13 @@ The classifier infers where a job starts and ends. The reporter links model call
 
 [Auxiliary calls](docs/migration-auxiliary-usage.md) such as context compression and title generation count by default. If you just upgraded, the same workload can show more spend.
 
-A passing test tells you the fix worked for that case. It doesn't tell you how much engineering time you saved. [Job value estimation](docs/value-overview.md) is experimental and off by default. For eligible successful jobs, the reporter sends the low estimate as `--outcome-value` and includes the [full range](docs/value-and-roi.md) in metadata.
+You can measure what the brief cost. How much time it saved you depends on how much of the research you would have done yourself. [Job value estimation](docs/value-overview.md) is experimental and off by default. For eligible successful jobs, the reporter sends the low estimate as `--outcome-value` and includes the [full range](docs/value-and-roi.md) in metadata.
 
 ## What leaves the host
 
 You opt in separately to recording, classification, reporting, subscriber identity, budgets and value estimation. A missing answer counts as no.
 
 With classification on, session excerpts go to your configured model provider to name tasks and jobs. Your provider may charge for these calls. Value estimation also sends excerpts to a model. With reporting on, the worker uses the Revenium CLI to send token counts, session titles, task labels, job names, failure reasons and tool events. Titles, job names, failure reasons and tool errors can contain text from your work. [Privacy and consent](docs/privacy.md) describes the fields, where they're stored and which permissions control them.
-
-## Architecture
-
-<div align="center">
-
-<img src="assets/hermes-revenium-architecture.png" alt="Skill installation: Hermes records usage locally and cron reports it to Revenium and refreshes the budget snapshot" width="1400">
-
-[Open full-size diagram](assets/hermes-revenium-architecture.png) · [SVG source](assets/hermes-revenium-architecture.svg)
-
-</div>
-
-<details>
-<summary>Mermaid source</summary>
-
-```mermaid
-flowchart LR
-    subgraph Hermes["Hermes Agent"]
-        direction TB
-        Runtime["Agent runtime"]
-        Plugin["Classifier plugin<br/>tasks, jobs, API usage"]
-        Hooks["Shell hooks<br/>budget enforcement, tool capture"]
-        DB[("state.db<br/>sessions and token usage")]
-
-        Runtime --> Plugin
-        Runtime --> Hooks
-        Runtime --> DB
-    end
-
-    State["Local file bus<br/>markers · event spools · config<br/>taxonomies · ledgers · budget snapshot"]
-    Pipeline["Cron pipeline<br/>+ Revenium CLI"]
-    Platform["Revenium platform<br/>metering · jobs and ROI<br/>budget guardrails"]
-
-    Plugin -->|classify + spool| State
-    Hooks -->|tool events| State
-    DB -->|usage| Pipeline
-    State -->|events + settings| Pipeline
-    Pipeline -->|meter + report| Platform
-
-    Platform -.->|budget state| Pipeline
-    Pipeline -.->|snapshot| State
-    State -.->|enforce| Hooks
-```
-
-</details>
 
 ## What's actually installed
 
