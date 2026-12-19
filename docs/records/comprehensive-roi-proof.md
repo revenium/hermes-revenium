@@ -14,8 +14,8 @@ sequence to close a known billing race before the milestone ended.
 | # | Criterion | Source | Verdict |
 |---|---|---|---|
 | 1 | A real tenant row shows a configured revenue value, a cost side including auxiliary usage and a readable ROI: all three together, not each separately | ROADMAP criterion 1 / ROI-12 | **NOT CONFIRMED LIVE**: revenue value and ROI legs confirmed; the aux-inclusive-cost leg is not achievable on this tenant today, see finding below |
-| 2 | The evidence is redacted, committed to a tracked `docs/` file and pinned in `test_expected_files_exist` | ROADMAP criterion 2 | **CONFIRMED**: this file, at `docs/comprehensive-roi-proof.md`, pinned per Task 2 of this plan |
-| 3 | Every limit is stated in the same document as the passes, following the `docs/live-tenant-proof.md` precedent | ROADMAP criterion 3 | **CONFIRMED**: this document's own shape, see "Limits" below |
+| 2 | The evidence is redacted, committed to a tracked `docs/` file and pinned in `test_expected_files_exist` | ROADMAP criterion 2 | **CONFIRMED**: this file, at `docs/records/comprehensive-roi-proof.md`, pinned per Task 2 of this plan |
+| 3 | Every limit is stated in the same document as the passes, following the `docs/records/live-tenant-proof.md` precedent | ROADMAP criterion 3 | **CONFIRMED**: this document's own shape, see "Limits" below |
 | 4 | Feature-off behaviour is re-confirmed byte-identical on the live host | ROADMAP criterion 4 / ROI-13 | **CONFIRMED**: observable-behaviour equivalence, not literal byte-replay (a live session cannot be replayed); see caveat below |
 | 5 | D-06: `jobs roi`'s read-surface finding (no `evidence_class`/`evaluator`/`confidence`) re-verified and re-dated | Carried item | **CONFIRMED**, re-dated 2026-09-03 |
 | 6a | D-12: did the scoped guardrail rule's `currentValue` move? | Carried item (ROI-10) | **CONFIRMED**: moved `0 -> 0.024167`, an exact arithmetic match to the main-loop cost sum |
@@ -35,7 +35,7 @@ status. A `0` exit code is recorded where it occurred, but it carries no
 evidentiary weight on its own: only `revenium jobs roi`, `revenium jobs
 get` and `revenium jobs outcome-history` returning the row, with the
 expected fields, counted as confirmation. This is the same standard
-`docs/live-tenant-proof.md` established, restated here rather than assumed.
+`docs/records/live-tenant-proof.md` established, restated here rather than assumed.
 
 Before any arm ran, the instrument itself was re-verified, not assumed still
 current from a prior phase: credentials round-tripped
@@ -264,7 +264,7 @@ manual cron invocation was used.
 ╰───────────────────┴──────────────────────────────────────────────────╯
 ```
 
-This is a fresh, live reproduction of `docs/roi-read-surface-ask.md`'s second
+This is a fresh, live reproduction of `docs/records/roi-read-surface-ask.md`'s second
 finding, dated today: the table renders this withheld value as `Outcome
 Value $0.00` / `ROI % 0.00%` (visually indistinguishable from a genuine
 zero) while the JSON form correctly shows `"outcomeValue": null` and
@@ -365,10 +365,10 @@ Inspecting both captured `jobs roi` forms above (job 1 and job 2, JSON and
 table) for `evidence_class`, `evaluator` and `confidence`: all three are
 **absent** from `jobs roi` in both JSON and table form, for both jobs. All
 three appear only in `jobs outcome-history`'s `outcomeMetadata` blob.
-`docs/roi-read-surface-ask.md`'s 2026-08-31 finding is re-confirmed, live,
+`docs/records/roi-read-surface-ask.md`'s 2026-08-31 finding is re-confirmed, live,
 today (2026-09-03), on the current deployed commit (`c7f19ff`) and the
 current CLI (`revenium 1.5.0`). No change on Revenium's side has occurred
-since the original finding. See `docs/roi-read-surface-ask.md` for the
+since the original finding. See `docs/records/roi-read-surface-ask.md` for the
 standing ask this re-verification updates.
 
 ## D-13 — the concurrency fix, corroborated

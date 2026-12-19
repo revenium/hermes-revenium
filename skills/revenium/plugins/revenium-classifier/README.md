@@ -16,4 +16,4 @@ If local records don't appear in Revenium, [check the worker](https://github.com
 
 The `revenium` plugin also runs the reporting and budget checks. It defers to an enabled `revenium-classifier` for classification. For each shell event it defers only to an approved Revenium command without a matcher. When plugin settings control consent, revoking a permission takes effect on the next hook. An installer-owned `consent.json` stays in effect until you run `hermes revenium consent adopt` to transfer control.
 
-See the [plugin interface](https://github.com/revenium/hermes-revenium/blob/main/docs/plugin-interface.md) for the hook contracts and [configuration](https://github.com/revenium/hermes-revenium/blob/main/docs/configuration.md) for reporting settings.
+See the [plugin interface](https://github.com/revenium/hermes-revenium/blob/main/docs/records/plugin-interface.md) for the hook contracts and [configuration](https://github.com/revenium/hermes-revenium/blob/main/docs/configuration.md) for reporting settings.

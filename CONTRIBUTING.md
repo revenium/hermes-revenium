@@ -84,7 +84,7 @@ For each new script in `skills/revenium/scripts/`:
 ## Hermes' plugin surface
 
 Before changing the classifier or event spool, check the payload that
-`api_event_spool.py` expects in [`docs/plugin-interface.md`](docs/plugin-interface.md).
+`api_event_spool.py` expects in [`docs/records/plugin-interface.md`](docs/records/plugin-interface.md).
 The probe explains why a prompt section misses mid-session halts and why
 `tests/test_phase29_no_session_reset_change.py` protects the user's reset policy.
 Check changes to the native plugin against `tests/test_marketplace_plugin.py`
@@ -104,7 +104,9 @@ Match the neighboring files. The repository has no linter or formatter.
 
 ## Documentation
 
-Put operator guides in [`docs/`](docs/). Keep references the skill reads at runtime in
+Keep common tasks in [`docs/`](docs/). Put detailed procedures in `docs/reference/`
+and dated measurements in [engineering records](docs/records/README.md).
+Keep references the skill reads at runtime in
 `skills/revenium/references/` and link to them from `docs/`. Separate copies have
 drifted out of sync before.
 

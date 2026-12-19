@@ -26,7 +26,7 @@ All three arms are scored live, from one induced arc, against one window pull
 
 CLI read-back against the tenant is the only admissible tenant-side evidence for any arm
 in this record. No UI or dashboard observation was used, for any arm, at any point. This
-mirrors the bar `docs/live-tenant-proof.md` set and `docs/live-envelope-verification.md`
+mirrors the bar `docs/records/live-tenant-proof.md` set and `docs/records/live-envelope-verification.md`
 reaffirmed: a CLI read-back is reproducible by a later phase and a screenshot is not.
 
 Scoring is a point lookup of the specific transaction, never an aggregate showing the
@@ -37,10 +37,10 @@ Host-side wire evidence - the argv the skill sent and the ledger line it wrote -
 **corroboration only and never sufficient on its own**, for any arm including the omission
 arm. It establishes that the skill did its job, not that the platform ingested and attributed
 the value correctly. This is the output-vs-outcome distinction
-`docs/claim-distinctions-and-evidence-boundaries.md` already draws.
+`docs/reference/claim-distinctions-and-evidence-boundaries.md` already draws.
 
 **Exit status is never evidence.** On 2026-08-19 the Revenium API returned success and
-persisted nothing for roughly seven hours; `docs/live-tenant-proof.md` records that incident
+persisted nothing for roughly seven hours; `docs/records/live-tenant-proof.md` records that incident
 as the reason scoring never rests on a `0` exit code. A `0` exit is recorded where it occurred
 in this phase's own tick-completion evidence, but it carries no evidentiary weight by itself -
 only the printed content of the tenant-side read counts.

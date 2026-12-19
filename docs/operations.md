@@ -2,13 +2,11 @@
 
 [← Documentation index](README.md)
 
-These scripts manage a skill install. Run them from `~/.hermes/skills/revenium/scripts/`. Specify `--profile <name>` where supported or check `HERMES_HOME` first. See [the fleet guide](fleet.md).
-
 ## Start here
 
-For the `revenium` plugin, run `hermes revenium status` to check consent, credentials, hook ownership and the last reporting run. The first hook starts a scheduler for the profile. It checks for work after five seconds and waits a minute between runs. Unloading the plugin stops future runs.
+For the Marketplace plugin, run `hermes revenium status` after a task. Check permissions, credentials, hook ownership and the last worker run. The first hook starts the worker. Leave Hermes running through the next reporting cycle, then confirm the transaction in Revenium.
 
-For a skill install, `diagnose.sh` checks credentials, cron, ledgers and the settle gate without changing state. It also reports plugin and hook status. Section 10 covers auxiliary usage.
+For the skill, run `diagnose.sh` for the affected [profile](fleet.md). It checks credentials, cron, ledgers, reporting delays, the classifier and hooks without changing state.
 
 ```bash
 bash ~/.hermes/skills/revenium/scripts/diagnose.sh
@@ -17,9 +15,7 @@ bash ~/.hermes/skills/revenium/scripts/diagnose.sh --profile ent
 
 ## Running a stage by hand
 
-`cron.sh` runs the full pipeline once under the same lock as the scheduled job.
-Running it by hand can send usage to Revenium and change the halt state. You can
-also run individual stages.
+Run each script with Bash from `~/.hermes/skills/revenium/scripts/` after checking `HERMES_HOME`. `cron.sh` takes the scheduled worker's lock. **A manual run can send usage and change the halt state.**
 
 | Command | What it does |
 |---|---|
@@ -33,8 +29,7 @@ also run individual stages.
 | `plugin-status.sh` | Reports classifier registration problems without repairing them. |
 | `hooks-status.sh` | Checks registration and evidence of hook activity. |
 
-Scripts can check the exit code from `hooks-status.sh`: `0` means the hooks are firing,
-`1` means they aren't registered and `2` means they're registered but inactive.
+`hooks-status.sh` returns `0` for registered hooks with tool hook activity in the last hour, `1` for missing registration or `2` for registration without recent activity.
 
 ## Changing state
 
@@ -48,20 +43,17 @@ Scripts can check the exit code from `hooks-status.sh`: `0` means the hooks are 
 | `setup-guardrails.sh` | Creates or reuses a budget rule. Use `--interactive` to replace existing rules. Cancel at the existing-rule prompt to leave them unchanged. |
 | `correct-assessment.sh` | Use `--job-id`, `--value`, `--currency` and `--reason` to append a local correction and a remote revision. Optional `--value-low` and `--value-high` default to the stated value. Preview with `--dry-run`. |
 
-Only an operator should run `correct-assessment.sh`. It sends the reason to Revenium and leaves the original assessment intact. It exits nonzero if the CLI does not support `revenium jobs outcome-update`.
-
-Pruning also removes eligible `.warn`, `.fallback-warn`, `.outcome-warn` and `.probe-warn` files. It leaves `.aux-warn` alone. That directory holds `notice-step-up` and one file per unrecognized `task`.
+Only operators should run `correct-assessment.sh`. It sends the reason to Revenium, preserves the original assessment and exits nonzero if the CLI lacks `revenium jobs outcome-update`.
 
 ## Reading the state
 
 ```bash
 tail -f ~/.hermes/state/revenium/revenium-metering.log      # the cron log
-cat    ~/.hermes/state/revenium/guardrail-status.json       # live guardrail snapshot
+cat    ~/.hermes/state/revenium/guardrail-status.json       # last guardrail snapshot
 crontab -l | grep hermes-revenium-metering                  # is the cron installed
 ```
 
-The four append-only ledgers below track reports to prevent duplicates. The last command
-shows captured tool calls that may still be waiting for the reporter.
+The ledgers prevent duplicate reports. The last file records capture only. Replace `<sid>` with the session ID.
 
 ```bash
 tail -n 20 ~/.hermes/state/revenium/revenium-hermes.ledger       # completions
@@ -71,29 +63,22 @@ tail -n 20 ~/.hermes/state/revenium/revenium-aux.ledger          # auxiliary usa
 cat        ~/.hermes/state/revenium/tool-events/<sid>.jsonl      # captured tool calls
 ```
 
-## Two failure modes worth knowing first
+## Missing snapshots or tool events
 
-Check `bash ~/.hermes/skills/revenium/scripts/consent.sh status` first. If `enforceBudgets` is on and `ruleIds` is populated but `guardrail-status.json` is missing, run `cron.sh` once and check the log.
+Run `bash ~/.hermes/skills/revenium/scripts/consent.sh status` first.
 
-If `collectUsage` is on and `tool-events/` stays empty while Hermes runs tools, run `hooks-status.sh`. If it returns `2`, check whether you approved the hooks in `hermes chat`.
+- If `enforceBudgets` is on and `ruleIds` has entries but the snapshot is missing, run `cron.sh` once and check the log.
+- If `collectUsage` is on but tool calls leave `tool-events/` empty, run `hooks-status.sh`. For exit code `2`, check hook approval in `hermes chat`.
 
-More failure modes are in
-[`references/troubleshooting.md`](../skills/revenium/references/troubleshooting.md).
+See [troubleshooting](../skills/revenium/references/troubleshooting.md) for other failures.
 
 ## Testing
-
-Run the standard library `unittest` suite to check the file inventory, frontmatter,
-runtime paths, shell syntax, marker and taxonomy schemas, split conservation and golden
-argv fixtures:
 
 ```bash
 python3 -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
-Before releasing a change to the halt block in `SKILL.md`, run
-[`references/halt-survivability.md`](../skills/revenium/references/halt-survivability.md)
-manually. It checks whether the halt instruction still takes effect as context
-accumulates in a long session. The automated suite doesn't cover this.
+Before releasing changes to the `SKILL.md` halt block, [check halt behavior in a long session](../skills/revenium/references/halt-survivability.md) manually. The suite doesn't cover it.
 
 ## Uninstalling
 
@@ -107,7 +92,7 @@ bash ~/.hermes/skills/revenium/scripts/uninstall-hooks.sh
 rm -rf ~/.hermes/skills/revenium ~/.hermes/state/revenium
 ```
 
-The budget rules remain in Revenium. To remove them too:
+Budget rules remain in Revenium. Before deleting a rule, check whether other hosts share it. Replace `<rule-id>` with the ID from the list:
 
 ```bash
 revenium guardrails budget-rules list

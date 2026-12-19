@@ -264,7 +264,7 @@ class RepositoryTests(unittest.TestCase):
             # shipped code cites it: api_event_spool.py parses the E2 payload
             # contract, and E1 forbids a change that would silently break halt
             # enforcement. It was briefly untracked with the evidence tree.
-            ROOT / 'docs' / 'plugin-interface.md',
+            ROOT / 'docs' / 'records' / 'plugin-interface.md',
             ROOT / 'docs' / 'upgrading.md',
             # The dedicated value/ROI reference. Pinned for the same reason
             # docs/internal-milestones.md below is: the operator-facing pages
@@ -273,7 +273,7 @@ class RepositoryTests(unittest.TestCase):
             # THE deep-dive, so deleting it silently breaks four inbound links
             # and leaves the feature documented only in fragments — the state
             # this page was written to end.
-            ROOT / 'docs' / 'value-and-roi.md',
+            ROOT / 'docs' / 'reference' / 'value-and-roi.md',
             # Its companion overview. Pinned for the same reason: README.md,
             # docs/README.md, configuration.md and value-and-roi.md itself all
             # link to it as the entry point a reader is sent to FIRST, so
@@ -292,25 +292,25 @@ class RepositoryTests(unittest.TestCase):
             # docs/internal/, and it is untracked today. Same for the v1.3 and
             # v1.4 closeouts, which .planning/MILESTONES.md still describes as
             # "git-tracked". Pinning is what makes the difference.
-            ROOT / 'docs' / 'internal-milestones.md',
+            ROOT / 'docs' / 'records' / 'internal-milestones.md',
             # Phase 48 (RECON-03/RECON-04) — the tracked reconciliation verdict
             # and cross-boundary evidence_class precedence rule. Phase 50 and
             # Phase 51 both plan against this document, and `.planning/` is
             # gitignored, so an unpinned copy can vanish exactly the way the
             # v1.3 and v1.4 closeouts did.
-            ROOT / 'docs' / 'evidence-class-precedence.md',
+            ROOT / 'docs' / 'records' / 'evidence-class-precedence.md',
             # Phase 49 (LIVE-01) — the live-tenant record proving the bounded
             # --metadata envelope is accepted by a real API. Phase 52 plans
             # against it as a confirmed fact, and `.planning/` is gitignored,
             # so an unpinned copy can vanish the way the v1.3 and v1.4
             # closeouts did.
-            ROOT / 'docs' / 'live-envelope-verification.md',
+            ROOT / 'docs' / 'records' / 'live-envelope-verification.md',
             # Phase 52 (LIVE-05) — the tracked live-tenant proof for LIVE-02
             # through LIVE-06 plus D-02/D-03, with the criterion 6 miss and
             # its limits recorded plainly. Later phases plan against this
             # record, and `.planning/` is gitignored, so an unpinned copy
             # can vanish the way the v1.3 and v1.4 closeouts did.
-            ROOT / 'docs' / 'live-tenant-proof.md',
+            ROOT / 'docs' / 'records' / 'live-tenant-proof.md',
             # Phase 53 (ROI-04) — the tracked, standing ask to the Revenium
             # API team for evidence_class/evaluator/confidence on
             # `jobs roi`. Pinned for the same reason as the closeout records
@@ -318,7 +318,7 @@ class RepositoryTests(unittest.TestCase):
             # (docs/internal/ and .planning/ are both gitignored), and this
             # one lives in the tracked docs/ tree specifically so it can't
             # recur.
-            ROOT / 'docs' / 'roi-read-surface-ask.md',
+            ROOT / 'docs' / 'records' / 'roi-read-surface-ask.md',
             # Phase 56 (ROI-12/ROI-13) — the tracked comprehensive live-tenant
             # proof that one row carries a configured revenue value,
             # aux-inclusive cost, and a readable ROI together, with the
@@ -327,14 +327,14 @@ class RepositoryTests(unittest.TestCase):
             # `docs/internal/` and `.planning/` are both gitignored, and an
             # unpinned copy can vanish the way the v1.3 and v1.4 closeouts
             # did.
-            ROOT / 'docs' / 'comprehensive-roi-proof.md',
+            ROOT / 'docs' / 'records' / 'comprehensive-roi-proof.md',
             # Phase 57 Plan 02 (SSE-02) — the tracked, field-by-field audit of
             # every request this skill emits against the 2.20.0-SNAPSHOT
             # platform API spec. `.planning/` and `docs/internal/` are both
             # gitignored, so a tracked docs/ file plus this pin is the only
             # durable home; an unpinned record in this repo has already been
             # lost twice (the v1.3/v1.4 closeouts, auxiliary-usage-sizing.md).
-            ROOT / 'docs' / 'wire-contract-audit-2.20.0.md',
+            ROOT / 'docs' / 'records' / 'wire-contract-audit-2.20.0.md',
             # Phase 58 Plan 01 (SSE-03) — the decision mapping every local
             # evidence_class onto the two server `provenance` vocabularies,
             # or explicitly unmappable with the reason. `.planning/` and
@@ -342,7 +342,7 @@ class RepositoryTests(unittest.TestCase):
             # plus this pin is the only durable home; an unpinned record in
             # this repo has already been lost twice (the v1.3/v1.4
             # closeouts, auxiliary-usage-sizing.md).
-            ROOT / 'docs' / 'provenance-mapping.md',
+            ROOT / 'docs' / 'records' / 'provenance-mapping.md',
             # Phase 60 Plan 01 (SSE-06) — the tracked, dated ask to the
             # Revenium CLI team for the five verbs/flags `1.5.0` doesn't
             # expose, why the CLI-only boundary makes each blocking, and
@@ -351,7 +351,7 @@ class RepositoryTests(unittest.TestCase):
             # plus this pin is the only durable home; an unpinned record in
             # this repo has already been lost twice (the v1.3/v1.4
             # closeouts, auxiliary-usage-sizing.md).
-            ROOT / 'docs' / 'cli-verb-ask.md',
+            ROOT / 'docs' / 'records' / 'cli-verb-ask.md',
             # Phase 63 (SUB-06/SUB-09) — the tracked subscriber-attribution
             # record: the dimension, the subscriberEmailMode switch and its
             # accepted limits (unsalted hash, mid-life-flip fragmentation),
@@ -369,7 +369,7 @@ class RepositoryTests(unittest.TestCase):
             # session inherits its root's actor). `.planning/` and
             # `docs/internal/` are both gitignored, so a tracked docs/ file
             # plus this pin is the only durable home.
-            ROOT / 'docs' / 'subscriber-live-proof.md',
+            ROOT / 'docs' / 'records' / 'subscriber-live-proof.md',
             # Phase 65 (TRU-01/TRU-02) — the tracked cron-and-job-cost
             # reconciliation record: whether `jobs roi`'s per-job Total Cost
             # is derived from this skill's `--agentic-job-id` attribution or a
@@ -379,14 +379,14 @@ class RepositoryTests(unittest.TestCase):
             # are gated on this record's findings. `.planning/` and
             # `docs/internal/` are both gitignored, so a tracked docs/ file
             # plus this pin is the only durable home.
-            ROOT / 'docs' / 'cron-and-job-cost-reconciliation.md',
+            ROOT / 'docs' / 'records' / 'cron-and-job-cost-reconciliation.md',
             # Companion to the record above: the 29-finding review ledger
             # across 8 rounds, the 34-id threat register and its accepted
             # risks (R-65-02 and R-65-03 both still open), and the evidence
             # that the live probe stayed read-only. Authored to `.planning/`
             # first, which is gitignored, so this pin is what keeps the
             # record's provenance durable alongside the record itself.
-            ROOT / 'docs' / 'reconciliation-review-and-security-record.md',
+            ROOT / 'docs' / 'records' / 'reconciliation-review-and-security-record.md',
             # Phase 66 (TRU-04) — the tracked render-probe record: whether the
             # `failure_reason` / `outcome_basis` that Phase 66 puts in
             # `--metadata` for an undetermined CANCELLED job reaches the
@@ -395,7 +395,7 @@ class RepositoryTests(unittest.TestCase):
             # reference-host proof on this record's recipe. `.planning/` and
             # `docs/internal/` are both gitignored, so a tracked docs/ file
             # plus this pin is the only durable home.
-            ROOT / 'docs' / 'undetermined-outcome-render-probe.md',
+            ROOT / 'docs' / 'records' / 'undetermined-outcome-render-probe.md',
             # Phase 67 (TRU-03) — the tracked confidence-omission record: the
             # retained baseline for the evaluator's missing `confidence`, split
             # from role misses by log-line pairing, and the replay that
@@ -403,7 +403,7 @@ class RepositoryTests(unittest.TestCase):
             # record's recipe and baseline. `.planning/` and `docs/internal/`
             # are both gitignored, so a tracked docs/ file plus this pin is the
             # only durable home.
-            ROOT / 'docs' / 'confidence-omission-experiment.md',
+            ROOT / 'docs' / 'records' / 'confidence-omission-experiment.md',
             # Phase 68 (TRU-05) — the tracked job-completion attribution record:
             # the denominator correction for the "3.2%" (a marker count, not an
             # attribution rate), the legacy reporter's positive-root gate, and
@@ -411,7 +411,7 @@ class RepositoryTests(unittest.TestCase):
             # the measurement they govern. `.planning/` and `docs/internal/`
             # are both gitignored, so a tracked docs/ file plus this pin is the
             # only durable home.
-            ROOT / 'docs' / 'job-completion-attribution.md',
+            ROOT / 'docs' / 'records' / 'job-completion-attribution.md',
             ROOT / 'install.sh',
             SKILL / 'SKILL.md',
             SKILL / 'references' / 'setup.md',
@@ -533,9 +533,9 @@ class RepositoryTests(unittest.TestCase):
             SKILL / 'plugins' / 'revenium-classifier' / 'test-payloads' / 'substantive-turn.json',
             SKILL / 'plugins' / 'revenium-classifier' / 'test-payloads' / 'subagent-turn.json',
             # Phase 18 — operator-facing migration doc (MIGR-06, D-16)
-            ROOT / 'docs' / 'migration-guardrails.md',
+            ROOT / 'docs' / 'reference' / 'migration-guardrails.md',
             # Phase 29 Plan 03 — AGENT-03 operator note (no-observable-change + squad flags)
-            ROOT / 'docs' / 'migration-agent-dimension.md',
+            ROOT / 'docs' / 'reference' / 'migration-agent-dimension.md',
             # Phase 20 — COMPAT-01 golden-argv wire-shape fixtures (D-01..D-04)
             ROOT / 'tests' / 'fixtures' / 'compat' / 'meter-completion.golden.json',
             ROOT / 'tests' / 'fixtures' / 'compat' / 'jobs-create.golden.json',
@@ -590,7 +590,7 @@ class RepositoryTests(unittest.TestCase):
             ROOT / 'tests' / 'test_phase46_environment_divergence.py',
             # Phase 32 Plan 04 — operator document for the event-driven
             # metering rollout (switches, drain gate, known differences, rollback)
-            ROOT / 'docs' / 'event-metering.md',
+            ROOT / 'docs' / 'reference' / 'event-metering.md',
             # The README's hero banner; pinned so deleting it fails the suite instead
             # of silently rendering a broken image on GitHub.
             ROOT / 'assets' / 'hermes-revenium.png',
@@ -993,7 +993,7 @@ class RepositoryTests(unittest.TestCase):
         # hook is fine (it is one of four); calling it *the* classifier is not.
         # Checked across every operator-facing page, since any of them could
         # reintroduce it.
-        pages = [ROOT / 'README.md'] + sorted((ROOT / 'docs').glob('*.md'))
+        pages = [ROOT / 'README.md'] + sorted((ROOT / 'docs').rglob('*.md'))
         for candidate in pages:
             body = candidate.read_text(errors='ignore')
             for wrong in ('on_session_end classifier', 'plugin at `on_session_end`'):
@@ -2115,7 +2115,7 @@ exit 0
 
         # The destructive form must not reappear as a recommendation, on any
         # operator-facing page.
-        pages = [ROOT / 'README.md'] + sorted((ROOT / 'docs').glob('*.md'))
+        pages = [ROOT / 'README.md'] + sorted((ROOT / 'docs').rglob('*.md'))
         for candidate in pages:
             self.assertNotIn(
                 'rsync -av --delete', candidate.read_text(errors='ignore'),

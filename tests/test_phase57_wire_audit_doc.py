@@ -26,7 +26,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DOC = ROOT / 'docs' / 'wire-contract-audit-2.20.0.md'
+DOC = ROOT / 'docs' / 'records' / 'wire-contract-audit-2.20.0.md'
 
 # The eight verbs D-10 names, in the exact backtick-wrapped heading form this
 # document uses for its per-verb `###` subsections.

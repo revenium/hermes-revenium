@@ -33,7 +33,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DOC = ROOT / 'docs' / 'provenance-mapping.md'
+DOC = ROOT / 'docs' / 'records' / 'provenance-mapping.md'
 PLUGIN = ROOT / 'skills' / 'revenium' / 'plugins' / 'revenium-classifier'
 
 # The two closed SERVER provenance vocabularies (58-RESEARCH.md Q3, read

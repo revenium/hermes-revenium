@@ -41,9 +41,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DOC = ROOT / 'docs' / 'cli-verb-ask.md'
-SIBLING_DOC = ROOT / 'docs' / 'roi-read-surface-ask.md'
-DOCS_README = ROOT / 'docs' / 'README.md'
+DOC = ROOT / 'docs' / 'records' / 'cli-verb-ask.md'
+SIBLING_DOC = ROOT / 'docs' / 'records' / 'roi-read-surface-ask.md'
+DOCS_README = ROOT / 'docs' / 'records' / 'README.md'
 CORRECT_ASSESSMENT = ROOT / 'skills' / 'revenium' / 'scripts' / 'correct-assessment.sh'
 VALUATION_SOURCES = (
     ROOT / 'skills' / 'revenium' / 'plugins' / 'revenium-classifier'

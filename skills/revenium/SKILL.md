@@ -125,7 +125,7 @@ At the start of any operation, check whether `~/.hermes/state/revenium/config.js
 - **If YES** and the user has NOT requested reconfiguration: setup is complete. Proceed to the budget check. Do NOT re-run setup.
 - **If NO** (file missing or file exists but `ruleIds` is absent or an empty array): you MUST run the Setup Flow below before proceeding. Do NOT execute any operations until setup is complete.
 
-`config.json` may carry a legacy `alertId` field from a v1.2 install. Auto-migration deprecates and orphans that field, so ignore it for the setup-detection gate. The cron pipeline auto-migrates legacy installs on the next tick. See `docs/migration-guardrails.md` for the migration contract.
+`config.json` may carry a legacy `alertId` field from a v1.2 install. Auto-migration deprecates and orphans that field, so ignore it for the setup-detection gate. The cron pipeline auto-migrates legacy installs on the next tick. See `docs/reference/migration-guardrails.md` for the migration contract.
 
 ### Setup Flow
 
@@ -192,7 +192,7 @@ Follow these steps in order. If any step fails, STOP and explain the failure. Do
 
 5. **Approve hooks on first `hermes chat`**. Hermes shows an approval prompt the first time each hook fires. The hooks are inert until approved.
 
-Legacy `alertId` installs auto-migrate on the first cron tick. See `docs/migration-guardrails.md` for the schema change and manual recovery procedure.
+Legacy `alertId` installs auto-migrate on the first cron tick. See `docs/reference/migration-guardrails.md` for the schema change and manual recovery procedure.
 
 ## `/revenium` Command Behavior
 

@@ -17,11 +17,13 @@ This is a [Revenium Labs](https://github.com/revenium/.github/blob/main/LABS.md)
 
 ## Quick start
 
-The native `revenium` plugin runs inside Hermes. The [skill installer](#skill-installation) runs the reporting worker through cron, even when Hermes is closed. Choose one.
+You can record usage locally without a Revenium account. To see what you're spending in Revenium, [sign up for free](https://app.revenium.ai/sign-up). The [free tier](https://www.revenium.ai/pricing) includes **100,000 metered transactions per month** and seven days of data retention.
 
-### The Hermes plugin
+Install the [native plugin from the Hermes Marketplace](#hermes-marketplace) to report usage while Hermes runs. If you don't use the Marketplace or need reporting while Hermes is closed, [install the skill from GitHub](#skill-installation). You only need one.
 
-**The plugin isn't in the Hermes Marketplace yet.** To start today, use the [skill installer](#skill-installation). Once Hermes lists `revenium`, run these commands on Hermes 0.21.5 or later:
+### Hermes Marketplace
+
+On Hermes 0.21.5 or later, install and configure `revenium`:
 
 ```bash
 hermes plugins install revenium
@@ -29,11 +31,11 @@ hermes plugins enable revenium
 hermes plugins config revenium
 ```
 
-On a fresh install, all six permissions default to off. You can record usage locally without a Revenium account. Classification sends session excerpts to your model provider and can incur charges. Reporting can include usage from before you opted in. Review [what leaves the host](#what-leaves-the-host) before you enable either setting.
+On a fresh install, all six permissions default to off. Classification sends session excerpts to your model provider and can incur charges. Reporting can include usage from before you opted in. Review [what leaves the host](#what-leaves-the-host) before you enable either setting.
 
 To track the cost of the briefs in the example, put Bash, Python 3, `sqlite3` and the [Revenium CLI](https://github.com/revenium/revenium-cli) on the gateway's `PATH`. Enter your Revenium API key, Team ID, Tenant ID and User ID in the plugin settings. Enable `collect_usage`, `classify_tasks` and `report_to_revenium`. Restart the gateway or session to load the plugin.
 
-### Verify the installation
+#### Verify the installation
 
 Run a task in the configured profile. The first hook starts the worker. Leave Hermes running through the next reporting cycle and check the worker's status:
 
@@ -45,11 +47,13 @@ Look for the matching transaction in Revenium. A local record only confirms capt
 
 ### Skill installation
 
+To install without the Marketplace, use the GitHub skill installer. It runs the reporting worker through cron.
+
 You'll need [Hermes Agent](https://hermes-agent.nousresearch.com/docs/), Git, Bash, Python 3, `sqlite3` and the [Revenium CLI](https://github.com/revenium/revenium-cli) on macOS or Linux. On macOS, install the CLI with `brew install revenium/tap/revenium`. Have your [Revenium API key](https://app.revenium.ai/connections), Team ID, Tenant ID and User ID handy.
 
 These commands target the default profile. Run both in the same shell with `HERMES_HOME` unset or set to `"$HOME/.hermes"`. Otherwise the default installer can replace a named profile's plugin. For [multiple profiles](docs/fleet.md), pass `--profile <name>` for each or `--all-profiles` to the second command.
 
-The first command installs the skill. The second asks for consent and downloads the runtime from GitHub. Review [what leaves the host](#what-leaves-the-host) before you run it. The installer configures credentials and budget rules, installs the classifier and shell hooks, schedules a worker every minute and attempts to restart the gateway. If you specify an API URL, include `/profitstream`. Without a terminal, pass your answers with `--grant` and `--deny` ([installation](docs/installation.md#set-up-guardrails-cron-and-hooks)).
+The first command installs the skill. The second downloads the runtime from GitHub and starts interactive setup, including consent. Review [what leaves the host](#what-leaves-the-host) before you run it. The installer configures credentials and budget rules, installs the classifier and shell hooks, schedules a worker every minute and attempts to restart the gateway. If you specify an API URL, include `/profitstream`. Without a terminal, pass your answers with `--grant` and `--deny` ([installation](docs/installation.md#set-up-guardrails-cron-and-hooks)).
 
 ```bash
 hermes skills install revenium/hermes-revenium/skills/revenium
@@ -79,11 +83,11 @@ With budget enforcement enabled in autonomous mode, the worker sets `halted` whe
 
 ## Reading a job
 
-The classifier infers where a job starts and ends. The reporter links model calls with `--agentic-job-id` and tool events with `--workflow-id` when it can. [Some calls remain unattributed](docs/job-completion-attribution.md). Tool events include the name, duration, success status and any reported error.
+The classifier infers where a job starts and ends. The reporter links model calls with `--agentic-job-id` and tool events with `--workflow-id` when it can. [Some calls remain unattributed](docs/records/job-completion-attribution.md). Tool events include the name, duration, success status and any reported error.
 
 [Auxiliary calls](docs/migration-auxiliary-usage.md) such as context compression and title generation count by default. If you just upgraded, the same workload can show more spend.
 
-You can measure what the brief cost. How much time it saved you depends on how much of the research you would have done yourself. [Job value estimation](docs/value-overview.md) is experimental and off by default. For eligible successful jobs, the reporter sends the low estimate as `--outcome-value` and includes the [full range](docs/value-and-roi.md) in metadata.
+You can measure what the brief cost. How much time it saved you depends on how much of the research you would have done yourself. [Job value estimation](docs/value-overview.md) is experimental and off by default. For eligible successful jobs, the reporter sends the low estimate as `--outcome-value` and includes the [full range](docs/reference/value-and-roi.md) in metadata.
 
 ## What leaves the host
 

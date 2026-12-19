@@ -242,7 +242,7 @@ in this project before this phase; Phase 49 exercised only the ordinary
   v1 flat keys this proof observed. Since 2026-10-18 `correct-assessment.sh` ships the
   `schema_version` 2 envelope instead, so a new correction carries `corrected`,
   `correction_sequence`, `value`, `basis.mechanism` and `prior`; see
-  [Value and ROI](value-and-roi.md). This section is not re-run.)
+  [Value and ROI](../reference/value-and-roi.md). This section is not re-run.)
 - **Failure posture: unprobed.** Both the preview and the real invocation
   succeeded (exit 0 both times) on this arm; no rejection occurred
   naturally and per this plan's own prohibition none was manufactured to

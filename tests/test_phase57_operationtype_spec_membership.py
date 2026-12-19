@@ -62,7 +62,7 @@ from tests._compat_helpers import (
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / 'skills' / 'revenium'
 EXTRACT_PATH = ROOT / 'tests' / 'fixtures' / 'spec' / 'operation-type-enum.json'
-ROI_PROOF_DOC = ROOT / 'docs' / 'comprehensive-roi-proof.md'
+ROI_PROOF_DOC = ROOT / 'docs' / 'records' / 'comprehensive-roi-proof.md'
 COMMON_SH = SKILL / 'scripts' / 'common.sh'
 
 

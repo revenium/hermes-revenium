@@ -67,7 +67,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_DIR = ROOT / 'skills' / 'revenium' / 'plugins' / 'revenium-classifier'
 CLASSIFIER_PATH = PLUGIN_DIR / 'classifier.py'
 CLASSIFIER_REL = 'skills/revenium/plugins/revenium-classifier/classifier.py'
-RECORD_PATH = ROOT / 'docs' / 'confidence-omission-experiment.md'
+RECORD_PATH = ROOT / 'docs' / 'records' / 'confidence-omission-experiment.md'
 
 # The phase-start commit: the `origin/main` commit Phase 67 branched from.
 # Immutable by construction, and reachable after any merge style because it is
@@ -4102,6 +4102,7 @@ class ResultsShapeTests(unittest.TestCase):
         cls.text = RECORD_PATH.read_text(encoding='utf-8')
         cls.lines = cls.text.splitlines()
         cls.readme = (ROOT / 'docs' / 'README.md').read_text(encoding='utf-8')
+        cls.readme += (RECORD_PATH.parent / 'README.md').read_text(encoding='utf-8')
 
     def _values(self, label):
         prefix = '**%s:** ' % label

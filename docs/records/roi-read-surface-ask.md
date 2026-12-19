@@ -1,22 +1,22 @@
 # A read-surface ask for the Revenium API team
 
-[← Back to the project README](../README.md)
+[← Back to the project README](../../README.md)
 
 This repo-only page records a standing request for the owners of `revenium jobs
 roi`'s output shape. It is not part of the skill bundle and is unavailable on a
-tap-installed host. A companion page, [`docs/cli-verb-ask.md`](cli-verb-ask.md), requests verbs and flags that do not exist at all: this page requests fields on a display verb that already does.
+tap-installed host. A companion page, [`docs/records/cli-verb-ask.md`](cli-verb-ask.md), requests verbs and flags that do not exist at all: this page requests fields on a display verb that already does.
 
 ## What is true today
 
 A live verification against a real Revenium tenant, recorded in
-[`docs/claim-distinctions-and-evidence-boundaries.md`](claim-distinctions-and-evidence-boundaries.md#the-product-truth-boundary),
+[`docs/reference/claim-distinctions-and-evidence-boundaries.md`](../reference/claim-distinctions-and-evidence-boundaries.md#the-product-truth-boundary),
 found that `revenium jobs roi <id>` surfaces no `evidence_class`, no
 `evaluator` and no `confidence`: in either its JSON or its table output.
 Only the separate `jobs outcome-history` command echoes that metadata blob at
 all. This finding is dated 2026-08-31, at the Phase 53 plan gate.
 
 **Re-verified 2026-09-03, live, during Phase 56's induced-probe arm
-(`docs/comprehensive-roi-proof.md`, "D-06 — the read-surface finding,
+(`docs/records/comprehensive-roi-proof.md`, "D-06 — the read-surface finding,
 re-verified and re-dated").** Both fields remain absent from `jobs roi`, in
 both JSON and table output, on two fresh tenant rows read that day. No change
 on Revenium's side has occurred between the two dates.
@@ -46,7 +46,7 @@ the forced `MODEL_ESTIMATED` constant, see "What this skill did about
 it" below).
 
 **Re-verified 2026-09-03, live, during Phase 56's induced-probe arm**
-(`docs/comprehensive-roi-proof.md`, "Toggle comparison (D-05) and the matched
+(`docs/records/comprehensive-roi-proof.md`, "Toggle comparison (D-05) and the matched
 disabled-arm job"): the boundary still holds, unchanged. A fresh
 withheld row (`flatten_nested_list_python_function_23b5`) rendered
 `Outcome Value $0.00` / `ROI % 0.00%` in the table form while its JSON form
@@ -136,6 +136,6 @@ Both findings on this page were re-verified live on 2026-09-03, alongside
 Phase 56's comprehensive ROI proof. The full captures (both `jobs roi`
 forms, both jobs and the point read-back that shows the same fields present
 in `jobs outcome-history`) are in
-[`docs/comprehensive-roi-proof.md`](comprehensive-roi-proof.md), sections
+[`docs/records/comprehensive-roi-proof.md`](comprehensive-roi-proof.md), sections
 "D-06 — the read-surface finding, re-verified and re-dated" and "Toggle
 comparison (D-05) and the matched disabled-arm job."
