@@ -4,13 +4,11 @@ from __future__ import annotations
 import json
 import time
 from typing import Iterable
-from urllib.parse import urlparse
 
-from .settings import CONSENT_SETTINGS, Credentials
+from .settings import CONSENT_SETTINGS, DEFAULT_API_URL, Credentials
 from .state import StatePaths
 
 PLUGIN = "revenium"
-API_BASE_PATH = "/profitstream"
 
 
 def build_report(*, paths: StatePaths, consent: dict, recorded_consent: dict, credentials: Credentials,
@@ -36,10 +34,10 @@ def build_report(*, paths: StatePaths, consent: dict, recorded_consent: dict, cr
         steps.append("Your consent settings changed. The change applies at the next turn or within a minute.")
     if needs_credentials and not credentials.complete:
         steps.append(f"Add {', '.join(credentials.missing)} with `hermes plugins config {PLUGIN}`.")
-    url_problem = _api_url_problem(credentials.env.get("REVENIUM_API_URL", ""))
-    if url_problem and not crontab_owner:
-        steps.append(f"{url_problem} Use the full base URL, for example https://api.revenium.ai{API_BASE_PATH}, "
-                     f"with `hermes plugins config {PLUGIN}`.")
+    if credentials.endpoint.error and not crontab_owner:
+        steps.append(f"The Revenium API URL setting is invalid: {credentials.endpoint.error}. The plugin sends "
+                     f"nothing until it is fixed. Clear it to use {DEFAULT_API_URL}, or set a full https "
+                     f"base URL ending in /profitstream, with `hermes plugins config {PLUGIN}`.")
     if wants_revenium and missing:
         steps.append(f"Install {', '.join(missing)} and make sure Hermes can find it on PATH.")
     if legacy_hooks:
@@ -48,7 +46,7 @@ def build_report(*, paths: StatePaths, consent: dict, recorded_consent: dict, cr
     if legacy_classifier:
         steps.append("The revenium-classifier plugin is also enabled and does the classification. "
                      "Disable one of the two to avoid confusion.")
-    blocked = wants_revenium and (bool(missing) or (needs_credentials and not credentials.complete))
+    blocked = wants_revenium and (bool(missing) or (needs_credentials and not credentials.usable))
     return {
         "ready": any(granted.values()) and not blocked,
         "hermesHome": str(paths.hermes_home),
@@ -56,6 +54,7 @@ def build_report(*, paths: StatePaths, consent: dict, recorded_consent: dict, cr
         "consent": granted,
         "consentSource": "plugin settings" if plugin_governs_consent else "skill installer",
         "credentials": credentials.redacted(),
+        "apiEndpoint": credentials.endpoint_report(),
         "credentialsUsed": not crontab_owner,
         "missingTools": missing,
         "owners": {
@@ -66,18 +65,6 @@ def build_report(*, paths: StatePaths, consent: dict, recorded_consent: dict, cr
         "lastRun": _describe_run(runtime),
         "nextSteps": steps,
     }
-
-
-def _api_url_problem(api_url: str) -> str:
-    if not api_url:
-        return ""
-    try:
-        path = urlparse(api_url).path
-    except ValueError:
-        return "The Revenium API URL is not a valid URL, so every call will fail."
-    if path.rstrip("/").endswith(API_BASE_PATH):
-        return ""
-    return f"The Revenium API URL has no {API_BASE_PATH} path, so every call will fail with \"Resource not found\"."
 
 
 def _describe_run(runtime: dict) -> str:
@@ -100,6 +87,11 @@ def render_report(report: dict, as_json: bool = False) -> str:
     lines.append("  Credentials:" if report["credentialsUsed"]
                  else "  Credentials (not used, the crontab runs reporting):")
     lines += [f"    {name:<19} {state}" for name, state in report["credentials"].items()]
+    endpoint = report["apiEndpoint"]
+    if endpoint.get("error"):
+        lines.append(f"  API endpoint: none, the {endpoint['source']} is invalid ({endpoint['error']})")
+    else:
+        lines.append(f"  API endpoint: {endpoint['url']} ({endpoint['source']})")
     lines.append(f"  Missing tools: {', '.join(report['missingTools']) or 'none'}")
     lines.append("  Owners: " + ", ".join(f"{k} by {v}" for k, v in report["owners"].items()))
     lines.append(f"  Last reporting run: {report['lastRun']}")

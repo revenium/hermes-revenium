@@ -2,7 +2,7 @@
 
 For a skill install, run `setup-guardrails.sh --interactive` to create or replace a budget. The script collects your answers, calls `revenium guardrails budget-rules create` and writes `ruleIds` to `~/.hermes/state/revenium/config.json`. Rules default to enforcing. Pass `--shadow-mode` to record breaches without blocking traffic.
 
-For the `revenium` plugin, use `hermes revenium status` and `hermes revenium budgets --interactive`. You do not need a second scheduler or classifier.
+For the `revenium` plugin, use `hermes revenium status` and `hermes revenium budgets --interactive`. You do not need a second scheduler or classifier. The plugin takes its credentials and API URL from its own settings, so `revenium config show` does not show what the plugin uses; `hermes revenium status` does.
 
 ## Initial setup
 

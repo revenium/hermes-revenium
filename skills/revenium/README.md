@@ -31,7 +31,7 @@ hermes plugins config revenium
 
 For reporting or budgets, put `bash`, `python3`, `sqlite3` and the [Revenium CLI](https://github.com/revenium/revenium-cli) on the gateway's `PATH`. On macOS, install the CLI with `brew install revenium/tap/revenium`.
 
-For reporting or budgets, enter your [API key](https://app.revenium.ai/connections), Team ID, Tenant ID and User ID in the plugin settings. Hermes stores the key in the profile's `.env`. Leave the API URL blank to use the CLI default. An override needs the full path, for example `https://api.revenium.ai/profitstream`. A missing `/profitstream` can cause "Resource not found" errors.
+For reporting or budgets, enter your [API key](https://app.revenium.ai/connections), Team ID, Tenant ID and User ID in the plugin settings. Hermes stores the key in the profile's `.env`. Leave the API URL blank to send data to `https://api.revenium.ai/profitstream`. An override must be a full `https` base URL ending in `/profitstream`. The plugin passes this URL to every Revenium CLI call it makes and never reads it from `~/.config/revenium/config.yaml`, a skill install or the shell environment. If the override is invalid, the plugin sends nothing and `hermes revenium status` says why. The status report shows the endpoint in use and whether it is the default or your override.
 
 To track research costs, review [what leaves this machine](#what-leaves-this-machine) before enabling `collect_usage`, `classify_tasks` and `report_to_revenium`. Restart the gateway or session to load the plugin.
 

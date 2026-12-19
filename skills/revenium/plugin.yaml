@@ -89,5 +89,8 @@ config_schema:
     default: ""
     label: Revenium API URL
     description: >-
-      Leave empty for the revenium CLI default. Otherwise use the full API base URL,
-      including the /profitstream path, for example https://api.revenium.ai/profitstream.
+      Leave empty to use https://api.revenium.ai/profitstream. An override must be a full
+      https base URL ending in /profitstream, with no user name, password or query string.
+      The plugin never takes the URL from the revenium CLI's config.yaml, a skill install or
+      the shell environment, and an invalid override stops reporting and budget setup
+      instead of falling back to the default.
