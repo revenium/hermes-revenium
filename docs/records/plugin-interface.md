@@ -119,7 +119,7 @@ The original probe lacked messaging credentials. The v1.5 shadow run later
 confirmed that `post_api_request` fired in a continuously open gateway conversation.
 The profile's gateway configuration confirmed the source and per-call usage matched
 `state.db` during the observation window. `platform` held the channel name, so a
-match on `"gateway"` would have missed it. See [Event metering](event-metering.md).
+match on `"gateway"` would have missed it. See [Event metering](../reference/event-metering.md).
 
 ## E3 — `ctx.state` and an out-of-process cron can safely share state
 

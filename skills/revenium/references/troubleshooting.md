@@ -91,7 +91,7 @@ bash ~/.hermes/skills/revenium/scripts/setup-guardrails.sh --interactive
 revenium guardrails budget-rules list --output json | python3 -m json.tool
 ```
 
-For a custom scope, pass `--filter dim:op:val` or `--filters-json '<json>'` on a fresh noninteractive setup. See `docs/migration-guardrails.md` for dimensions and operators.
+For a custom scope, pass `--filter dim:op:val` or `--filters-json '<json>'` on a fresh noninteractive setup. See `docs/reference/migration-guardrails.md` for dimensions and operators.
 
 ## Jobs on Revenium are nameless, stuck at PENDING or closed too early
 

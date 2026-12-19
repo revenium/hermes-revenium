@@ -434,7 +434,7 @@ documented in [Auxiliary usage migration](docs/migration-auxiliary-usage.md).
 
 ### Documentation
 
-- **[Job value and ROI](docs/value-and-roi.md)**: a dedicated reference for the whole
+- **[Job value and ROI](docs/reference/value-and-roi.md)**: a dedicated reference for the whole
   experimental value path, replacing the fragments previously spread across the README,
   `docs/how-it-works.md`, `docs/configuration.md`, `references/config-schema.md` and
   `references/job-declaration.md`. It documents previously undocumented details: the evaluator call's own bounds,
@@ -443,7 +443,7 @@ documented in [Auxiliary usage migration](docs/migration-auxiliary-usage.md).
   truncation tiers, the correction record shape, the ledger lines and retention and pruning.
   It also includes a symptom-to-cause troubleshooting table. The pages it was extracted from keep their
   summaries and link to it.
-- **[Cron and job cost reconciliation](docs/cron-and-job-cost-reconciliation.md)**:
+- **[Cron and job cost reconciliation](docs/records/cron-and-job-cost-reconciliation.md)**:
   the Phase 65 diagnosis record for TRU-01 and TRU-02, documentation only; nothing under
   `skills/` changed. ([#141])
 
@@ -559,13 +559,13 @@ documented in [Auxiliary usage migration](docs/migration-auxiliary-usage.md).
   output and that no call-site argument derives from raw model output. Adversarial fixtures
   drive a hostile evaluator response through the real construction path (including one
   that names the walk's own parameters as attack keys) and the record is unchanged.
-- **[Evidence-class precedence and declaration authority](docs/evidence-class-precedence.md)**
+- **[Evidence-class precedence and declaration authority](docs/records/evidence-class-precedence.md)**
   records the implemented rule, the reachability amendment and a written verdict for each
   of the four pre-committed falsifiers.
 
 ### Added — documentation and guards
 
-- **[Claim distinctions and evidence boundaries](docs/claim-distinctions-and-evidence-boundaries.md)**:
+- **[Claim distinctions and evidence boundaries](docs/reference/claim-distinctions-and-evidence-boundaries.md)**:
   output vs. outcome vs. valuation vs. impact vs. ROI, the results chain, the
   product-truth boundary, correction and audit behaviour, abstention and negative value
   and what this work deliberately does not ship.
@@ -668,7 +668,7 @@ documented in [Auxiliary usage migration](docs/migration-auxiliary-usage.md).
   [Subscriber attribution](docs/subscriber-attribution.md). ([#137])
 - **Live proof against a real tenant** (SUB-10). Subscriber resolution and attribution
   verified end to end on a live install, documented in
-  [Subscriber live proof](docs/subscriber-live-proof.md). ([#138])
+  [Subscriber live proof](docs/records/subscriber-live-proof.md). ([#138])
 
 ### Added — operator tooling
 
@@ -717,13 +717,13 @@ documented in [Auxiliary usage migration](docs/migration-auxiliary-usage.md).
 - `CONTRIBUTING.md`, issue and pull-request templates and a CI workflow running the test
   suite on every pull request. ([#83])
 - `CHANGELOG.md`. ([#84])
-- [`docs/plugin-interface.md`](docs/plugin-interface.md): what the Hermes plugin surface
+- [`docs/records/plugin-interface.md`](docs/records/plugin-interface.md): what the Hermes plugin surface
   does, measured against a live install. Shipped code depends on it: `api_event_spool.py`
   parses the payload contract it records. ([#85])
 
 ### Changed
 - `README.md` split from 646 lines into a landing page plus seven guides under
-  [`docs/`](docs/), and corrected to say that the working parts are a plugin, three shell
+  [`docs/`](docs), and corrected to say that the working parts are a plugin, three shell
   hooks and a cron; `SKILL.md` itself is only a halt-check backstop. ([#83], [#84])
 - Multi-profile guidance corrected: upgrades must re-name profiles. The restart target is
   often not the gateway and `rsync --delete` is no longer suggested. ([#78])

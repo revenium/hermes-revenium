@@ -174,7 +174,7 @@ Choose the agent, profile or squad name yourself. The model cannot supply that k
 
 Supply both `attributionFraction` and `attributionBasis` or omit both. The evaluator abstains if you supply just one. `correct-assessment.sh --attribution-fraction` also requires its companion flag.
 
-With both fields set, `estimated_value` is `grossPerJob × attributionFraction`. The skill does not separately log the gross amount or copy it into an assessment, `meter` arguments or `--metadata`. The attribution fraction and basis can accompany a reported value, so a recipient may be able to infer the gross amount. See the Attribution section of `docs/value-and-roi.md` (D-09).
+With both fields set, `estimated_value` is `grossPerJob × attributionFraction`. The skill does not separately log the gross amount or copy it into an assessment, `meter` arguments or `--metadata`. The attribution fraction and basis can accompany a reported value, so a recipient may be able to infer the gross amount. See the Attribution section of `docs/reference/value-and-roi.md` (D-09).
 
 `0.0` is a valid fraction but yields `0.00`, below the required positive minimum. The job reports only its outcome. If you mean "this work is attributed nothing", omit the entry.
 
@@ -257,7 +257,7 @@ Only `reportable` estimates qualify for value reporting. Abstentions never quali
 
 With `experimentalReportEstimates: true`, the default policy accepts `ACTIVITY_MEASURED`, `OUTPUT_OBSERVED`, `OUTCOME_OBSERVED`, `CUSTOMER_CONFIGURED` or `CUSTOMER_CONFIRMED`. A value from the LLM alone (`"evaluator": "llm"`) carries `MODEL_ESTIMATED` and needs the extra permission below.
 
-Changing the accepted set requires code review. `revenium jobs roi <id>` does not display `evidence_class`, `evaluator` or `confidence`. Readers can mistake a model estimate for a measurement. See [`docs/claim-distinctions-and-evidence-boundaries.md`](https://github.com/revenium/hermes-revenium/blob/main/docs/claim-distinctions-and-evidence-boundaries.md#the-product-truth-boundary) and the requested CLI changes in [`docs/roi-read-surface-ask.md`](https://github.com/revenium/hermes-revenium/blob/main/docs/roi-read-surface-ask.md).
+Changing the accepted set requires code review. `revenium jobs roi <id>` does not display `evidence_class`, `evaluator` or `confidence`. Readers can mistake a model estimate for a measurement. See [`docs/reference/claim-distinctions-and-evidence-boundaries.md`](https://github.com/revenium/hermes-revenium/blob/main/docs/reference/claim-distinctions-and-evidence-boundaries.md#the-product-truth-boundary) and the requested CLI changes in [`docs/records/roi-read-surface-ask.md`](https://github.com/revenium/hermes-revenium/blob/main/docs/records/roi-read-surface-ask.md).
 
 #### Opting model estimates in (`reportModelEstimates`)
 
@@ -321,7 +321,7 @@ Keep the outcome evaluator setting at `llmOutcomeEvaluation.evaluator` (`evaluat
 
 ## Overview
 
-The classifier writes each accepted `JobAssessment` to `${STATE_DIR}/job-assessments/<sanitized_job_id>.jsonl` (`JOB_ASSESSMENTS_DIR` in `common.sh`). The job marker in `markers/<sid>.jsonl` keeps its nine-key `assessment` summary. `hermes-report.sh` uses the sidecar, not the summary, to set `--outcome-value`, `--outcome-currency` and `--metadata` (see [`value-and-roi.md`](https://github.com/revenium/hermes-revenium/blob/main/docs/value-and-roi.md) for the `schema_version` 2 mapping). Without a usable record, the reporter sends status without value flags.
+The classifier writes each accepted `JobAssessment` to `${STATE_DIR}/job-assessments/<sanitized_job_id>.jsonl` (`JOB_ASSESSMENTS_DIR` in `common.sh`). The job marker in `markers/<sid>.jsonl` keeps its nine-key `assessment` summary. `hermes-report.sh` uses the sidecar, not the summary, to set `--outcome-value`, `--outcome-currency` and `--metadata` (see [`value-and-roi.md`](https://github.com/revenium/hermes-revenium/blob/main/docs/reference/value-and-roi.md) for the `schema_version` 2 mapping). Without a usable record, the reporter sends status without value flags.
 
 Each line holds one JSON record. The classifier writes `job_assessment` immediately
 after evaluation, before the job marker. A crash between writes leaves an orphan
@@ -366,4 +366,4 @@ Run `correct-assessment.sh` manually. Cron never calls it. The script rejects in
 
 A mechanism-only correction omits value fields. `prior_value_*` in the sidecar and `prior` in `schema_version` 2 `--metadata` identify the previous amounts.
 
-The script records the attribution fraction and basis without applying the fraction to your amount. See `docs/value-and-roi.md` in the repository.
+The script records the attribution fraction and basis without applying the fraction to your amount. See `docs/reference/value-and-roi.md` in the repository.

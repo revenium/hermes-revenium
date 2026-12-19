@@ -31,7 +31,7 @@ Every `revenium` CLI `--help` claim in this document was captured on this
 development machine, `revenium 1.5.0 (0f5f3a7)`: upgraded from the stale
 `1.4.0` this same machine carried at research time via
 `brew upgrade revenium`, immediately before this audit was written, matching
-the confirmed field version (`docs/comprehensive-roi-proof.md:63,482` records
+the confirmed field version (`docs/records/comprehensive-roi-proof.md:63,482` records
 the multiplex VM at the same `1.5.0 (0f5f3a7)`). One correction to the plan's
 assumed invocation: `revenium --version` errors (`unknown flag: --version`);
 the correct command is `revenium version`, which is what was run.
@@ -108,7 +108,7 @@ inference chain.
   parameter rather than a stored resource field would need a live capture,
   which this audit does not have. This rides as a caveat on this row's own
   verdict (stated once, below) rather than a separately-named finding, since
-  the flag causes no known rejection (`docs/comprehensive-roi-proof.md`'s
+  the flag causes no known rejection (`docs/records/comprehensive-roi-proof.md`'s
   live captures show `jobs create` succeeding with `--organization-name`
   present).
 
@@ -123,7 +123,7 @@ inference chain.
   rather than pass over it.
 
   It is not a defect and the reason is empirical rather than schema-derived:
-  `docs/comprehensive-roi-proof.md`'s live captures show `jobs create`
+  `docs/records/comprehensive-roi-proof.md`'s live captures show `jobs create`
   succeeding with only `agenticJobId` present, so the server does not enforce
   the other seven on create. The likely explanation is that `JobResource` is
   the platform's single job resource schema, reused verbatim as this
@@ -205,7 +205,7 @@ inference chain.
   would be needed to verify: the ingest service's own OAS, which is a
   separate spec this repo does not have. The one witness this audit *does*
   have for this verb is negative, live evidence: the recorded HTTP 400 at
-  `docs/comprehensive-roi-proof.md:191` (`Value 'AUX' is not valid. Allowed
+  `docs/records/comprehensive-roi-proof.md:191` (`Value 'AUX' is not valid. Allowed
   values: [CHAT, GENERATE, EMBED, CLASSIFY, SUMMARIZE, TRANSLATE, OTHER,
   TOOL_CALL, RERANK, SEARCH, MODERATION, VISION, TRANSFORM, GUARDRAIL, AUDIO,
   VIDEO, IMAGE]`): proof the ingest endpoint exists and validates
@@ -227,7 +227,7 @@ inference chain.
   values: [CHAT, GENERATE, EMBED, CLASSIFY, SUMMARIZE, TRANSLATE, OTHER,
   TOOL_CALL, RERANK, SEARCH, MODERATION, VISION, TRANSFORM, GUARDRAIL, AUDIO,
   VIDEO, IMAGE]`: reproduces, live and in this session, the rejection
-  recorded at `docs/comprehensive-roi-proof.md:191`. Fix arm
+  recorded at `docs/records/comprehensive-roi-proof.md:191`. Fix arm
   (`--operation-type OTHER`, read live from the deployed `common.sh`
   constant, identical to the control arm in every other flag): exit `0`, no
   `HTTP 4`/`HTTP 5` text anywhere in the output. Tenant-side confirmation
@@ -403,7 +403,7 @@ plainly writes) is marked `readOnly: true` in the `2.20.0-SNAPSHOT` OAS
 (confirmed this session by enumerating all 24 properties directly, not
 restated from research). This is neither asserted as a pass nor as a
 discrepancy here; it is an open question, in
-`docs/evidence-class-precedence.md`'s idiom:
+`docs/records/evidence-class-precedence.md`'s idiom:
 
 - **The fact:** `POST /v2/api/jobs`'s requestBody schema, `JobResource`, has
   no writable field by its own `readOnly` markers.
@@ -439,7 +439,7 @@ discrepancy here; it is an open question, in
 
 **No second actively-rejected request was found during this audit.** The
 only confirmed, live server rejection in this repo's evidence is the one
-this phase fixes (`docs/comprehensive-roi-proof.md:191`, `AUX` on `meter
+this phase fixes (`docs/records/comprehensive-roi-proof.md:191`, `AUX` on `meter
 completion`'s auxiliary pass). Had a second one turned up, it would have been
 recorded here and surfaced to the operator as a scope call rather than fixed
 unilaterally inside this phase (`57-CONTEXT.md`'s discrepancy-handling

@@ -17,8 +17,8 @@ priced the job. If `revenue_card_valuation_fixture` finds no matching entry and 
 to `hours_times_rate`, the card alone doesn't justify `CUSTOMER_CONFIGURED`.
 
 For label definitions and the assessment schema, see
-[`references/job-declaration.md`](../skills/revenium/references/job-declaration.md) and
-[Claim distinctions and evidence boundaries](claim-distinctions-and-evidence-boundaries.md).
+[`references/job-declaration.md`](../../skills/revenium/references/job-declaration.md) and
+[Claim distinctions and evidence boundaries](../reference/claim-distinctions-and-evidence-boundaries.md).
 
 ## Scope
 
@@ -31,7 +31,7 @@ to `true`. None of those settings determines the evidence class.
 ## The reconciliation verdict
 
 Phase 48 upheld `classifier.py:1160` and corrected the EGV-02 deferral in
-`docs/internal-milestones.md:110`. Trusted code can declare an `evidence_class` other
+`docs/records/internal-milestones.md:110`. Trusted code can declare an `evidence_class` other
 than `MODEL_ESTIMATED` at import time. The evaluator response arrives later and cannot
 supply that declaration. The two paths aren't "the same mechanism".
 
@@ -284,7 +284,7 @@ requirement closes with it, explicitly, not silently".
 Phase 51 uses the same rule for `--mechanism`. A mechanism cannot change `evidence_class`
 (MECH-03) and a study reference cannot set a mechanism (MECH-05). Those constraints would
 still apply if Phase 50 withdrew multi-registry resolution. Keeping one rule avoids the
-conflicting interpretations in `classifier.py:1160` and `docs/internal-milestones.md:110`.
+conflicting interpretations in `classifier.py:1160` and `docs/records/internal-milestones.md:110`.
 
 ## Phase 50 outcome (2026-08-30)
 
@@ -383,12 +383,12 @@ code and documentation at that checkpoint, before Phase 50 changed resolution.
 
 | Site | Source at review | Original claim | Finding | Edited? |
 |---|---|---|---|---|
-| A | `docs/claim-distinctions-and-evidence-boundaries.md:319-333` (post-48-03; the pre-edit sweep found this paragraph at lines 319-331) | Pre-edit: "Not true today: a configured boundary's own declared class does not reach the persisted record ... This was left open rather than patched because closing it needs a cross-boundary precedence rule that no decision covers ... and because letting a boundary declaration raise a recorded class is the same mechanism as the promotion path this product structurally closed elsewhere; patching around that mechanism here would reopen it by a side door." | Phase 48 changed no runtime behavior. Lines 319-326 ("Not true today ... under-claims rather than over-claims") remained accurate. D-01 corrected the reasoning in lines 328-331 ("the same mechanism as the promotion path ... reopen it by a side door", now lines 328-333). Trusted registration and model output have different sources. | Yes. Plan 48-03 revised only the reasoning and linked here. This plan changed only `docs/evidence-class-precedence.md`. |
+| A | `docs/reference/claim-distinctions-and-evidence-boundaries.md:319-333` (post-48-03; the pre-edit sweep found this paragraph at lines 319-331) | Pre-edit: "Not true today: a configured boundary's own declared class does not reach the persisted record ... This was left open rather than patched because closing it needs a cross-boundary precedence rule that no decision covers ... and because letting a boundary declaration raise a recorded class is the same mechanism as the promotion path this product structurally closed elsewhere; patching around that mechanism here would reopen it by a side door." | Phase 48 changed no runtime behavior. Lines 319-326 ("Not true today ... under-claims rather than over-claims") remained accurate. D-01 corrected the reasoning in lines 328-331 ("the same mechanism as the promotion path ... reopen it by a side door", now lines 328-333). Trusted registration and model output have different sources. | Yes. Plan 48-03 revised only the reasoning and linked here. This plan changed only `docs/records/evidence-class-precedence.md`. |
 | B | `boundary_registry.py:25-32` (module docstring, the `register()` contract paragraph) | "This is a DIFFERENT threat model from the one classifier._forced_evidence_class() defends ... A registration-time declaration never touches evaluator output either ... Neither pattern subsumes the other." | The registry and model response have separate trust rules (D-01). | No. |
 | C | `cohort_impact.py:46-60` (module docstring paragraph) | "A registered estimator's result can never be represented as individually-observed causality. The mechanism is STRUCTURAL, not a check: this registry is a separate BoundaryRegistry instance that classifier._declared_evidence_class NEVER consults ..." | At this checkpoint `_declared_evidence_class` consulted only `output_assessment`. | No. |
 | D | `evaluators.py:38-50` (module docstring paragraph) | "The validator derives evidence_class from the resolved evaluator's OWN registration-time declaration (Phase 45, D-06 AMENDED ...)" | The evaluator registry alone supplied the class at that checkpoint. | No. |
 | E | `evidence.py:50-66` (module docstring paragraph) | "...this module does NOT decide an implementation's evidence class. The class is DECLARED at register() time by trusted code (D-06 AMENDED, the same mechanism every other boundary in this phase uses) ..." | Here "same mechanism" refers to the `register()`/`resolve()` calls shared by Phase 45 registries. Site A equated a declaration with promotion through model output. | No. D-10 required this review to be "visible even where no edit follows". |
-| F | `docs/internal-milestones.md:187-188` (numbered list, "### Decisions worth carrying forward" closing section) | "5. Record the direction of an error. EGV-02 was deferrable precisely because it under-claims; that fact turned a would-be blocker into a documented gap." | RECON-03 left the lesson intact. D-08 recorded the correction at line 110. | No. |
+| F | `docs/records/internal-milestones.md:187-188` (numbered list, "### Decisions worth carrying forward" closing section) | "5. Record the direction of an error. EGV-02 was deferrable precisely because it under-claims; that fact turned a would-be blocker into a documented gap." | RECON-03 left the lesson intact. D-08 recorded the correction at line 110. | No. |
 
 `48-CONTEXT.md` named A through D. Searching `docs/` and the plugin tree for "same
 mechanism", "different threat model", "structurally", "promotion path" and "reopen"

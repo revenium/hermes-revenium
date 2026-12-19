@@ -11,8 +11,8 @@ meter under the markerless `--task-type unclassified` fallback: a label
 this record infers from that fallback's documented behavior rather than
 reads back from the tenant (see TRU-02's verdict and `## Limits`). It owns
 neither the attribution dimension's own
-design (see [Job value and ROI](value-and-roi.md) and
-[`references/job-declaration.md`](../skills/revenium/references/job-declaration.md))
+design (see [Job value and ROI](../reference/value-and-roi.md) and
+[`references/job-declaration.md`](../../skills/revenium/references/job-declaration.md))
 nor the classifier's hook mechanics beyond what this diagnosis needed to read
 (see [Hermes plugin interface](plugin-interface.md)). This page diagnoses
 shipped behaviour against a real reference host and tenant and changes none
@@ -152,8 +152,8 @@ matters.
 
 CLI read-back against the tenant is the only admissible tenant-side
 evidence for either finding in this record, matching the bar every prior
-live-proof record in this repo (`docs/live-tenant-proof.md`,
-`docs/comprehensive-roi-proof.md`, `docs/subscriber-live-proof.md`) already
+live-proof record in this repo (`docs/records/live-tenant-proof.md`,
+`docs/records/comprehensive-roi-proof.md`, `docs/records/subscriber-live-proof.md`) already
 set. No UI or dashboard observation contributed to any verdict. Exit status
 is never evidence. Host-side wire evidence (a ledger line, a marker file) is corroboration only: it establishes that the skill did its job, not that
 the platform ingested or attributed the value the way the skill intended.
@@ -729,7 +729,7 @@ agent-loop retry logic) that exception propagates out of `run_job` and is
 caught and logged by `cron.scheduler` itself, a code path distinct from and
 evidently upstream of, whatever normally triggers `on_session_end` /
 `on_session_finalize` for a cron run. The 2026-08-13 claim at
-`docs/plugin-interface.md:73` ("Cron (`hermes cron run`) — **identical full
+`docs/records/plugin-interface.md:73` ("Cron (`hermes cron run`) — **identical full
 lifecycle**, including `on_session_end`") should be read as "identical
 dispatch mechanism when the scheduler's own `run_job` returns normally," not
 as "cron sessions always complete a turn and hit a boundary": that probe
@@ -866,8 +866,8 @@ section exists so the next reader does not repeat that mistake.
   The comparison count stays at five; it is not raised here.
 - **CLI/log read-back only; no UI or dashboard observation contributed to
   any verdict.** Matches the bar every prior live-proof record in this repo
-  already set (`docs/live-tenant-proof.md`, `docs/comprehensive-roi-proof.md`,
-  `docs/subscriber-live-proof.md`).
+  already set (`docs/records/live-tenant-proof.md`, `docs/records/comprehensive-roi-proof.md`,
+  `docs/records/subscriber-live-proof.md`).
 - **Host-side wire evidence is corroboration, never proof of server-side
   behavior.** A ledger line or a marker file establishes that the skill did
   its job (or, for TRU-02, did not); it does not establish what the

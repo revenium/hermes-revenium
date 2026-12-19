@@ -727,6 +727,7 @@ class AuditTests(unittest.TestCase):
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode='w') as tar:
             for name, body in ((H.RECORD_REL_PATH, b'zqrecordonly'),
+                               ('docs/job-completion-attribution.md', b'zqoldrecordonly'),
                                ('docs/other.md', b'zqotherdoc')):
                 info = tarfile.TarInfo(name)
                 info.size = len(body)
@@ -736,6 +737,7 @@ class AuditTests(unittest.TestCase):
             vocab = H.public_vocabulary()
         self.assertIn('zqotherdoc', vocab)
         self.assertNotIn('zqrecordonly', vocab)
+        self.assertNotIn('zqoldrecordonly', vocab)
 
 
 

@@ -42,7 +42,7 @@ bash ~/.hermes/skills/revenium/scripts/setup-guardrails.sh \
   --filter MODEL:IS:claude-3-opus
 ```
 
-Supported dimensions: AGENT, MODEL, PROVIDER, ORGANIZATION, CREDENTIAL, PRODUCT, SUBSCRIBER, TASK_TYPE. Operators: IS, IS_NOT. See `docs/migration-guardrails.md` for the full discussion and the upgrade-time recovery path for installs whose existing rule was created without the filter.
+Supported dimensions: AGENT, MODEL, PROVIDER, ORGANIZATION, CREDENTIAL, PRODUCT, SUBSCRIBER, TASK_TYPE. Operators: IS, IS_NOT. See `docs/reference/migration-guardrails.md` for the full discussion and the upgrade-time recovery path for installs whose existing rule was created without the filter.
 
 ## Reconfigure flow
 
@@ -52,7 +52,7 @@ Cancel or press Enter to keep the existing rules and autonomous setting. Both ca
 
 ## Auto-migration (legacy alertId installs)
 
-With `enforceBudgets` consent, cron attempts migration on the next run if a v1.2 configuration has `alertId` but no `ruleIds`. See `docs/migration-guardrails.md` for enforcement settings, failure handling and manual recovery.
+With `enforceBudgets` consent, cron attempts migration on the next run if a v1.2 configuration has `alertId` but no `ruleIds`. See `docs/reference/migration-guardrails.md` for enforcement settings, failure handling and manual recovery.
 
 ## Multi-profile / fleet installs
 
@@ -118,7 +118,7 @@ To group profiles, set `REVENIUM_SQUAD_NAME`. It takes precedence over the
 root marker's agent name and `REVENIUM_AGENT_NAME`. Leave it unset to send
 the same data as before.
 
-For one installation, append the name to `~/.hermes/state/revenium/env`. `cron.sh` reads it with `allexport` each time it runs, as it does for `REVENIUM_AGENT_NAME` (see `docs/migration-guardrails.md`).
+For one installation, append the name to `~/.hermes/state/revenium/env`. `cron.sh` reads it with `allexport` each time it runs, as it does for `REVENIUM_AGENT_NAME` (see `docs/reference/migration-guardrails.md`).
 
 ```bash
 echo 'REVENIUM_SQUAD_NAME=gtm-fleet' >> ~/.hermes/state/revenium/env

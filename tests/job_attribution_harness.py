@@ -1043,7 +1043,7 @@ def mask_token(token):
 
 PUBLIC_VOCAB_ROOTS = ("skills", "docs")
 PUBLIC_VOCAB_SUFFIXES = (".md", ".sh", ".py", ".json", ".yaml", ".yml")
-RECORD_REL_PATH = "docs/job-completion-attribution.md"
+RECORD_REL_PATH = "docs/records/job-completion-attribution.md"
 
 
 def public_vocabulary(audited_path=None):
@@ -1060,7 +1060,8 @@ def public_vocabulary(audited_path=None):
     words = set(_TOKEN_RE.findall(
         Path(__file__).read_text(encoding="utf-8",
                                  errors="replace").lower()))
-    skip = {RECORD_REL_PATH}
+    # HEAD may still carry the old path during the documentation move.
+    skip = {RECORD_REL_PATH, "docs/job-completion-attribution.md"}
     if audited_path is not None:
         try:
             skip.add(Path(audited_path).absolute().relative_to(ROOT).as_posix())

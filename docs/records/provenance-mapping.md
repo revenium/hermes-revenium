@@ -15,9 +15,9 @@ is why the server value cells below are transcribed here rather than left to
 be re-derived from a file a clone will not have.
 
 It does not own the nine local labels' own semantics (that stays owned by
-[`references/job-declaration.md`](../skills/revenium/references/job-declaration.md)) and it does not own Phase 53's reportability gate, which stays owned by
+[`references/job-declaration.md`](../../skills/revenium/references/job-declaration.md)) and it does not own Phase 53's reportability gate, which stays owned by
 `classifier.py`'s `_REPORTABLE_EVIDENCE_CLASSES`. It follows the shape
-[`docs/evidence-class-precedence.md`](evidence-class-precedence.md)
+[`docs/records/evidence-class-precedence.md`](evidence-class-precedence.md)
 established: a scope line, then a verdict, stated once and cited from
 wherever it applies. This page does not edit that file and the reference
 runs one way, from here to there.
@@ -34,7 +34,7 @@ release exposes those verbs.
 **The `[ASSUMED]` marker**, used on six rows below, marks a row whose
 rationale rests on inference from the generic output/outcome/impact
 taxonomy in
-[`docs/claim-distinctions-and-evidence-boundaries.md`](claim-distinctions-and-evidence-boundaries.md)
+[`docs/reference/claim-distinctions-and-evidence-boundaries.md`](../reference/claim-distinctions-and-evidence-boundaries.md)
 rather than on an on-point code registrant comment: three of the nine local
 labels (`OUTPUT_OBSERVED`, `ASSOCIATIONAL`, `EXPERIMENTAL_IMPACT`) have
 neither a registrant nor defining prose anywhere in the tree, so their rows
@@ -75,7 +75,7 @@ to `CUSTOMER_DECLARED` when the field is omitted.
 | `ACTIVITY_MEASURED` | *not applicable* | No local path uses a keyword/token-overlap classification signal to set a job-type rate; this label characterizes what one session's transcript contained, never a per-type `hourlyRate` / `minutesPerUnit` assumption. | — |
 | `OUTPUT_OBSERVED` | *not applicable* | **[ASSUMED]** A self-verified output observation (`SUCCESS` / `FAILED` / `CANCELLED` inferred from the transcript) is a per-job signal, never a job-type rate. | — |
 | `OUTCOME_OBSERVED` | *not applicable* (borderline, see below) | The sole producer, `_system_of_record_assessment_fixture`, reads a single global `config["systemOfRecord"]` rate for one job's assessment; it never persists a job-type baseline record. | Flagged borderline: a system of record is exactly the kind of source `MEASURED` describes on this surface. If a future baseline-setting path reused this evidence kind to populate a real `POST .../baselines` call, `MEASURED` would be the value then: today no such path exists, so *not applicable* is the present-tense answer, not a permanent one. |
-| `MODEL_ESTIMATED` | unmappable | None of `CUSTOMER_DECLARED` / `MEASURED` / `SIGNED_OFF` answers "no rate-obtaining process ran at all — a model invented an hours/rate pair"; each of the three names a real process that produced the rate. See [The hard case](#the-hard-case) (added by plan 58-02) for the full derivation. | This label names no server provenance value on either surface (D-01). |
+| `MODEL_ESTIMATED` | unmappable | None of `CUSTOMER_DECLARED` / `MEASURED` / `SIGNED_OFF` answers "no rate-obtaining process ran at all — a model invented an hours/rate pair"; each of the three names a real process that produced the rate. See [The hard case](#the-hard-case-model_estimated) (added by plan 58-02) for the full derivation. | This label names no server provenance value on either surface (D-01). |
 | `CUSTOMER_CONFIGURED` | `CUSTOMER_DECLARED` | The rate/revenue card is an operator-approved figure the operator declared into config, with no model call in the derivation (`valuation.py:324-336`): a direct kind-match to "customer declared". | `CUSTOMER_DECLARED` cannot distinguish a rate-card entry keyed by evaluator-inferred role from a revenue-card entry keyed strictly by an operator-bound `revenueCardKey` (never model-inferred): two different exposure profiles to model influence, collapsed into one value. |
 | `CUSTOMER_CONFIRMED` | *not applicable* | The sole producer, `_confirmation_workflow_evidence_fixture` (`evidence.py:283-317`), is keyed by `agentic_job_id` membership in a confirmations list: structurally per-*job*, never a job-*type* rate. This is the same structural reason `OUTCOME_OBSERVED` takes *not applicable* on this surface, not a comparison of the two claims' relative weight (D-08 forbids that question). | `SIGNED_OFF` is the value this row would take if a baseline-setting path ever consumed this evidence kind: a customer confirming an outcome is, in claim-kind terms, the closest analog to a stakeholder signing off on a baseline value. Note this is a surface-scoping fact, not a strength comparison: `SIGNED_OFF` exists only on the baselines vocabulary and `ATTESTED` (see Table B) only on the facts-and-metrics vocabulary. |
 | `ASSOCIATIONAL` | *not applicable* | **[ASSUMED]** A causal-impact estimate (even the weakest, correlational form) is not a job-type rate. | Real mapping supplied on the facts-and-outcome-metrics surface instead (see Table B). |
@@ -94,7 +94,7 @@ Targets `PeriodFactEntry.provenance` / `OutcomeMetricEntry.provenance` /
 | `ACTIVITY_MEASURED` | `MEASURED` | A deterministic token-overlap measurement of the transcript (`classification.py:209-221`): a real quantity was measured, no self-report, no derivation, no attestation. | See "The `MEASURED` collision" below: this row shares its value with `OUTPUT_OBSERVED` and `OUTCOME_OBSERVED` for a reason that is not a claim-kind mismatch. |
 | `OUTPUT_OBSERVED` | `MEASURED` | **[ASSUMED]** A direct, self-verified observation that the work product exists. | This is D-09's own named example of the `MEASURED` collision, stated in full below. |
 | `OUTCOME_OBSERVED` | `MEASURED` | An external system of record's recorded observation of the downstream outcome (`evaluators.py:182-188`): still an observation, not a derivation or a self-report. | Same `MEASURED` collision as `OUTPUT_OBSERVED`, stated once below rather than twice. |
-| `MODEL_ESTIMATED` | unmappable | None of `MEASURED` / `SELF_REPORTED` / `DERIVED` / `ATTESTED` names "a model hypothesized a number with no real observation behind it"; each names a real quantity obtained some way. See [The hard case](#the-hard-case) (added by plan 58-02). | This label names no server provenance value on either surface (D-01). Supporting note: this surface's own schema *omits* the field to `SELF_REPORTED` by default: silence is not neutral, which is part of why an explicit *unmappable* entry matters more here, not less. |
+| `MODEL_ESTIMATED` | unmappable | None of `MEASURED` / `SELF_REPORTED` / `DERIVED` / `ATTESTED` names "a model hypothesized a number with no real observation behind it"; each names a real quantity obtained some way. See [The hard case](#the-hard-case-model_estimated) (added by plan 58-02). | This label names no server provenance value on either surface (D-01). Supporting note: this surface's own schema *omits* the field to `SELF_REPORTED` by default: silence is not neutral, which is part of why an explicit *unmappable* entry matters more here, not less. |
 | `CUSTOMER_CONFIGURED` | `SELF_REPORTED` | The operator or organization is the "reporter" of a pre-approved rate or amount: a real person's number, not a model's, matching `SELF_REPORTED`'s own definition. | `SELF_REPORTED` cannot distinguish a value fixed once in a rate card and applied mechanically on every subsequent record from an ad hoc figure typed in fresh for this one fact. |
 | `CUSTOMER_CONFIRMED` | `ATTESTED` | A stakeholder affirms or validates an existing figure after the fact (`evidence.py:266-278`): a confirmation act, which is exactly what `ATTESTED` names on this surface. Unlike Table A, `ATTESTED` exists here with no competing candidate, so this row is a clean match. | `ATTESTED` does not reveal *what* was attested to: a customer confirming an already-model-estimated figure is recorded identically to a customer confirming an independently-derived one; confirmation establishes agreement, not independent verification of magnitude. |
 | `ASSOCIATIONAL` | `DERIVED` | An impact estimate (even a bare correlational comparison with no adjustment for confounders) is computed from underlying inputs via a comparison procedure: not directly measured, not self-reported, not merely attested. **[ASSUMED]** Refused as a declaration today: `_DECLARABLE_EVIDENCE_CLASSES` (`classifier.py:1250-1273`) excludes this label from every registrant, trusted or not, so no local path can attach it to a record right now: that refusal is not a statement that the label is meaningless or that no server value fits, only that nothing currently emits it. | See "The causal-impact collapse" below: the single largest lossiness in this whole mapping. |
@@ -150,7 +150,7 @@ stakeholder signed off on one, a reporter self-reported one, a computation
 derived one, an attestation confirmed one. `MODEL_ESTIMATED` names that
 no quantity was obtained at all: it is a hypothesis about a counterfactual, a
 number a model invented rather than a number anything observed (see
-[Why a model-estimated value is a hypothesis](claim-distinctions-and-evidence-boundaries.md#why-a-model-estimated-value-is-a-hypothesis)
+[Why a model-estimated value is a hypothesis](../reference/claim-distinctions-and-evidence-boundaries.md#why-a-model-estimated-value-is-a-hypothesis)
 for the four properties that make this a hypothesis rather than an
 established result: they are not re-derived here). Any one of the three
 baseline values or the four facts-and-outcome-metrics values would therefore
@@ -249,14 +249,14 @@ on is gone.
 
 ### Falsifier 2 — provenance becomes visible on read-back
 
-**The observation.** The standing gap [`docs/roi-read-surface-ask.md`](roi-read-surface-ask.md)
+**The observation.** The standing gap [`docs/records/roi-read-surface-ask.md`](roi-read-surface-ask.md)
 records closes and `revenium jobs roi` begins displaying `provenance`.
 
 **What already covers it and what does not.** Part of why Phase 53's own
 reportability gate exists is that on that surface an estimate is visually
 indistinguishable from a measurement: recorded in
-[`docs/claim-distinctions-and-evidence-boundaries.md`](claim-distinctions-and-evidence-boundaries.md#the-product-truth-boundary)
-and re-verified in `docs/roi-read-surface-ask.md`. That reason for the gate's
+[`docs/reference/claim-distinctions-and-evidence-boundaries.md`](../reference/claim-distinctions-and-evidence-boundaries.md#the-product-truth-boundary)
+and re-verified in `docs/records/roi-read-surface-ask.md`. That reason for the gate's
 existence weakens if the read surface starts rendering provenance. What this
 does not cover: the semantic argument supporting the decision above (that the two
 vocabularies answer different questions) has nothing to do with what any
@@ -291,7 +291,7 @@ known path: a second producer besides the naked-LLM evaluator starts
 emitting it.
 
 **What already covers it and what does not.**
-[`skills/revenium/references/job-declaration.md`](../skills/revenium/references/job-declaration.md)
+[`skills/revenium/references/job-declaration.md`](../../skills/revenium/references/job-declaration.md)
 already requires a future non-LLM evaluator to report its own, different
 evidence class rather than widen this one, so the mapping for whatever still
 produces `MODEL_ESTIMATED` under that rule is unaffected. What this does
@@ -316,7 +316,7 @@ no downstream reader.
 **No `evidence_class` at all.** Three record shapes resolve identically and
 this is one entry, not three: an assessment where the evaluator abstained
 and returned no candidate; a `FAILED` or `CANCELLED` arc, which (see
-[`references/job-declaration.md`](../skills/revenium/references/job-declaration.md)
+[`references/job-declaration.md`](../../skills/revenium/references/job-declaration.md)
 § "Failed and cancelled arcs" for the shapes themselves, not restated here) is never evaluated at all, carrying no evaluator call, no `assessment` key
 and no value; and a markerless session, which carries no classification of
 any kind. In every one of the three, there is no local class to map, so
@@ -324,7 +324,7 @@ there is no provenance to map either. D-11 fixes the consequence. Omission is no
 facts-and-outcome-metrics surface defaults an omitted field to
 `SELF_REPORTED` and the baselines surface defaults it to
 `CUSTOMER_DECLARED`, as established in
-[The hard case](#the-hard-case)'s supporting argument. Such a record is
+[The hard case](#the-hard-case-model_estimated)'s supporting argument. Such a record is
 **not emitted** to a provenance-bearing surface; neither schema lets a
 caller represent "unknown" with a bare or defaulted `provenance`. The two
 arc shapes keep their metered cost per the "Failed and cancelled arcs"
@@ -397,7 +397,7 @@ decided.
 These are named rather than decided because Phase 59's valuation seam needs
 to know they exist and deciding them here (with no consumer and with
 `baselines` and `facts` unreachable at CLI `1.5.0`) would invent a contract
-nothing tests. The same non-neutral-omission hazard [The hard case](#the-hard-case)
+nothing tests. The same non-neutral-omission hazard [The hard case](#the-hard-case-model_estimated)
 names for `provenance` itself applies to each of these defaults too: a
 caller who omits `declaredBy` or `recordedBy` is quietly attributed to the
 calling principal and one who omits `source` is quietly recorded as `api`.

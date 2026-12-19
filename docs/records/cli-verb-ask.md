@@ -1,13 +1,13 @@
 # A CLI-verb ask for the Revenium CLI team
 
-[← Back to the project README](../README.md)
+[← Back to the project README](../../README.md)
 
 This repo-only page records a standing request for the owners of the
 `revenium` CLI's verb surface. It is not part of the skill bundle and is
 unavailable on a tap-installed host.
 
 It is a companion to
-[`docs/roi-read-surface-ask.md`](roi-read-surface-ask.md), an earlier ask to
+[`docs/records/roi-read-surface-ask.md`](roi-read-surface-ask.md), an earlier ask to
 the same team about the same CLI and the two are deliberately separate
 documents: that page requests fields on a display verb that already
 exists (`jobs roi`); this page requests verbs and flags that do not exist
@@ -83,7 +83,7 @@ built ahead of it, all inert until a verb or flag ships:
   tested today and stays dead code until the probed flag ships under a
   real spelling.
 - **A decided local-to-server provenance mapping**
-  ([`docs/provenance-mapping.md`](provenance-mapping.md)). Every local
+  ([`docs/records/provenance-mapping.md`](provenance-mapping.md)). Every local
   `evidence_class` this project produces is already mapped onto the two
   server `provenance` vocabularies the `economics`/`baselines` and
   `facts`/outcome-metrics surfaces use, including the one label
@@ -214,13 +214,13 @@ depends on the guessed spelling.
 
 ## Where the evidence lives
 
-- [`docs/wire-contract-audit-2.20.0.md`](wire-contract-audit-2.20.0.md): where the OAS field `expectedEntityVersion` was read from and the
+- [`docs/records/wire-contract-audit-2.20.0.md`](wire-contract-audit-2.20.0.md): where the OAS field `expectedEntityVersion` was read from and the
   field-by-field audit of every request this skill already sends against
   the `2.20.0-SNAPSHOT` platform API spec.
-- [`docs/provenance-mapping.md`](provenance-mapping.md): the server
+- [`docs/records/provenance-mapping.md`](provenance-mapping.md): the server
   `provenance` vocabulary names for the `baselines` and `facts`/outcome-
   metrics surfaces named above and the decided mapping from this
   project's own evidence classes onto them.
-- [`docs/roi-read-surface-ask.md`](roi-read-surface-ask.md): the sibling,
+- [`docs/records/roi-read-surface-ask.md`](roi-read-surface-ask.md): the sibling,
   earlier ask to the same team: fields missing from an existing display
   verb, deliberately not part of this page.

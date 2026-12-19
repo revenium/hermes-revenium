@@ -21,7 +21,9 @@ All six switches default to off on a fresh install. If you already use the skill
 
 ## Install
 
-The native plugin runs inside Hermes. It isn't in the Hermes Marketplace yet. To start today or keep reporting while Hermes is closed, use the [skill installer](https://github.com/revenium/hermes-revenium/blob/main/README.md#skill-installation). Once Hermes lists `revenium`, run these commands on Hermes 0.21.5 or later:
+You can record usage locally without a Revenium account. To see what you're spending in Revenium, [sign up for free](https://app.revenium.ai/sign-up). The [free tier](https://www.revenium.ai/pricing) includes **100,000 metered transactions per month** and seven days of data retention.
+
+Install `revenium` from the Hermes Marketplace on Hermes 0.21.5 or later. The plugin runs inside Hermes. To install without the Marketplace or report usage while Hermes is closed, use the [GitHub skill installer](https://github.com/revenium/hermes-revenium/blob/main/README.md#skill-installation) instead.
 
 ```bash
 hermes plugins install revenium
@@ -31,7 +33,9 @@ hermes plugins config revenium
 
 For reporting or budgets, put `bash`, `python3`, `sqlite3` and the [Revenium CLI](https://github.com/revenium/revenium-cli) on the gateway's `PATH`. On macOS, install the CLI with `brew install revenium/tap/revenium`.
 
-For reporting or budgets, enter your [API key](https://app.revenium.ai/connections), Team ID, Tenant ID and User ID in the plugin settings. Hermes stores the key in the profile's `.env`. Leave the API URL blank to send data to `https://api.revenium.ai/profitstream`. An override must be a full `https` base URL ending in `/profitstream`. The plugin passes this URL to every Revenium CLI call it makes and never reads it from `~/.config/revenium/config.yaml`, a skill install or the shell environment. If the override is invalid, the plugin sends nothing and `hermes revenium status` says why. The status report shows the endpoint in use and whether it is the default or your override.
+Enter your [API key](https://app.revenium.ai/connections), Team ID, Tenant ID and User ID in the plugin settings. Hermes stores the key in the profile's `.env`.
+
+Leave the API URL blank to send data to `https://api.revenium.ai/profitstream`. An override must be a full `https` base URL ending in `/profitstream`. The plugin passes this URL to every Revenium CLI call it makes and never reads it from `~/.config/revenium/config.yaml`, a skill install or the shell environment. If the override is invalid, the plugin sends nothing and `hermes revenium status` says why. The status report shows the endpoint in use and whether it is the default or your override.
 
 To track research costs, review [what leaves this machine](#what-leaves-this-machine) before enabling `collect_usage`, `classify_tasks` and `report_to_revenium`. Restart the gateway or session to load the plugin.
 

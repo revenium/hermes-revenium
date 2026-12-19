@@ -19,7 +19,7 @@ from fractions import Fraction
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-RECORD_PATH = ROOT / 'docs' / 'job-completion-attribution.md'
+RECORD_PATH = ROOT / 'docs' / 'records' / 'job-completion-attribution.md'
 SCRATCH_GATE = (ROOT / '.planning' / 'phases' / '68-job-completion-attribution'
                 / 'scratch' / 'prereg-gate.json')
 

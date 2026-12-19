@@ -136,7 +136,7 @@ authors a class. `classifier.py:1160`'s threat-model argument is the record
 that stands. Phase 48 changes no runtime behaviour: a configured boundary's
 declared class still does not reach the persisted record and
 `_declared_evidence_class` still resolves the evaluators registry alone: the correction is to the *reasoning* that made EGV-02 look unclosable, not
-to the *facts* of the gap. See `docs/evidence-class-precedence.md`,
+to the *facts* of the gap. See `docs/records/evidence-class-precedence.md`,
 particularly `## The reconciliation verdict` and `## The precedence rule`,
 which together make EGV-02 closeable in Phase 50 rather than a permanent
 won't-fix; see `## The won't-fix trigger` for the conditions under which it
@@ -198,4 +198,4 @@ gitignored planning tree:
 - `.planning/RETROSPECTIVE.md`
 
 User-facing documentation for what this milestone shipped lives in
-`docs/claim-distinctions-and-evidence-boundaries.md`.
+`docs/reference/claim-distinctions-and-evidence-boundaries.md`.
