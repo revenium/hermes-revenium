@@ -1,18 +1,14 @@
-# Catalog submission (draft, not submitted)
-
-[← Documentation index](../README.md)
-
-Copy [`revenium.yaml`](revenium.yaml) to `plugin-catalog/revenium.yaml` in `NousResearch/hermes-agent`. It pins `skills/revenium` at `6c901a2d82eb1edbc27d4b15f0a4ae1b7d095760` (version 1.0.0). If you change any packaged files, including the README or manifest, repin the entry to the published commit and validate that exact tree before opening the PR.
-
-[Catalog rules reviewed at `821eadfc`](https://github.com/NousResearch/hermes-agent/blob/821eadfc3eb4eb4c6810ccdd4f531cf679884482/plugin-catalog/README.md).
+# Hermes catalog submission
 
 ## PR title
 
-Add revenium: Revenium cost reporting and budgets (opt-in)
+Add Revenium for Hermes: opt-in task costs and budget controls
 
 ## PR description
 
-`revenium` attributes model usage to jobs and can block the next tool call after a budget halt. All six switches default to off on a fresh install. Only a Boolean `true` grants consent. An existing skill install keeps control of its consent record until the operator runs `hermes revenium consent adopt`.
+This entry pins the [Revenium plugin](https://github.com/revenium/hermes-revenium/tree/6d13bd38cc8ea0e3cc08159e997473a2b2e98602/skills/revenium) at `6d13bd38cc8ea0e3cc08159e997473a2b2e98602` (1.0.0, Linux and macOS, Hermes 0.21.5 or later). It groups model usage by task and job, including retries and subagents. Local usage capture requires no account. Reporting and budgets require a Revenium account.
+
+All six switches default to off on a fresh install. Only a Boolean `true` grants consent. An existing skill install keeps control of its consent record until the operator runs `hermes revenium consent adopt`.
 
 The plugin registers `on_session_end`, `on_session_finalize`, `post_llm_call`, `post_api_request`, `pre_llm_call`, `pre_tool_call` and `post_tool_call`. It uses `ctx.llm.complete`, `ctx.get_config`, `ctx.has_plugin`, `ctx.on_unload` and `register_cli_command("revenium")`. Only `consent adopt` calls `ctx.set_config`.
 
@@ -23,47 +19,30 @@ The plugin registers `on_session_end`, `on_session_finalize`, `post_llm_call`, `
 - Native hooks run `pre_llm_call.sh`, `pre_tool_call.sh` and `post_tool_call.sh` with a five-second timeout. They fail open. The plugin reads `config.yaml` and hook approvals to identify existing skill hooks. In autonomous mode a recorded halt blocks subsequent tool calls, not work in progress. A configured halt notification runs `hermes chat --toolsets messaging` and can incur a model charge.
 - A background thread starts after a profile's first hook. Each minute it checks whether reporting or budgets are enabled, credentials are complete and the skill's crontab is inactive. It runs `scripts/cron.sh` with `bash`, `python3`, `sqlite3` and the Revenium CLI. The worker uses `contextvars.copy_context` and `hermes_constants.get_hermes_home` to check the profile. It stops on unload.
 - The reporter reads `state.db` for session totals and `session_model_usage`. The plugin shares `<HERMES_HOME>/state/revenium/` with the skill. Uninstalling the plugin leaves those records in place.
-- `agent.secret_scope.get_secret` reads the API key from the profile's secret store (`.env`). The plugin passes it as `REVENIUM_API_KEY` to the CLI. Team, Tenant and User IDs are ordinary settings. The CLI can read unset values such as the API URL from `~/.config/revenium/config.yaml`.
+- `agent.secret_scope.get_secret` reads the API key from the profile's secret store (`.env`). The plugin passes it as `REVENIUM_API_KEY` to the CLI. Team, Tenant and User IDs are ordinary settings. A blank `api_url` selects `https://api.revenium.ai/profitstream`. An invalid override prevents sending. Neither shell variables nor a prior CLI or skill installation select the native endpoint.
 
-**Install and verify (for reviewers):**
+The package also includes `references/bootstrap.sh` for the separate GitHub skill installer. That script clones the repository. The native plugin does not invoke it, install a crontab or update itself.
 
-From the repository root, use a clean checkout of the pinned commit and a disposable Hermes profile. Set `CATALOG_ENTRY` to the absolute path of the proposed YAML file in the catalog PR:
+### Verification
 
-```bash
-hermes plugins validate skills/revenium --install-deps --catalog-entry "$CATALOG_ENTRY" --json
-```
-
-With the proposed entry available in the reviewer's catalog, run:
+From a checkout of the pinned Revenium commit, set `CATALOG_ENTRY` to the absolute path of the proposed `plugin-catalog/revenium.yaml`. Use a disposable home and a fresh Hermes profile with Bash, Python 3, `sqlite3` and the Revenium CLI on `PATH`.
 
 ```bash
-hermes plugins install revenium --no-enable
+: "${HERMES_HOME:?Set HERMES_HOME to a fresh disposable profile}"
+mkdir -p "$HERMES_HOME/plugins/revenium"
+git archive HEAD:skills/revenium | tar -x -C "$HERMES_HOME/plugins/revenium"
+hermes plugins validate "$HERMES_HOME/plugins/revenium" --json
+hermes plugins validate "$HERMES_HOME/plugins/revenium" --install-deps --catalog-entry "$CATALOG_ENTRY" --json
 hermes plugins enable revenium
-hermes revenium status
+hermes revenium status --json
 ```
 
-Check that all six switches are off on a fresh profile. To test classification without a Revenium account, enable only `classify_tasks` in `hermes plugins config revenium`. Use a synthetic task with no sensitive text. Your model provider bills this test. Look for a new `state/revenium/markers/<session>.jsonl` in that profile, with no new API or tool events. A marker confirms local classification only.
+On Hermes 1.0.7, both validations passed 15 checks with no warnings. Status returned `ready: false` (expected exit code 1), all six permissions off, no missing tools and the plugin default endpoint. The Marketplace and consent suites passed 151 tests on Python 3.12. This verifies loading from the pinned directory, not public catalog discovery or live reporting.
 
-Run `python3 -m unittest discover -s tests -p 'test_*.py'` from the repository root. `tests/test_marketplace_plugin.py` exercises registered callbacks from an isolated plugin copy. `tests/test_consent_gates.py` runs the scripts with a fake CLI.
+---
 
-## Hermes behaviour that affects installs
+## Maintainer checklist (exclude from the upstream PR)
 
-The following observations apply to the Hermes v1.0.3 container test:
-
-- Enabling the plugin rebuilt the Python environment from PyPI and required network access.
-- Without a TTY, skill hooks needed `--accept-hooks` or an allowlist entry. Native plugin hooks didn't prompt separately.
-- The gateway started by `hermes chat -Q -q` shut down after 600 idle seconds. Reporting stopped with it.
-- Under `plugins.isolation: host`, the host skipped `register_cli_command`. If `hermes revenium` is unavailable, use `consent.sh status`, `plugin-runtime.json` and `setup-guardrails.sh` with the required `REVENIUM_*` credentials.
-
-## Upstream requests
-
-1. Can the gateway schedule `scripts/cron.sh` without a model call or a plugin thread? The current worker stops with the gateway.
-2. Is there a public API for `session_model_usage` so the reporter can avoid querying the table directly?
-3. Can the install prompt show telemetry disclosures alongside tools and hooks before a user enables the plugin?
-
-## Admission risks
-
-- The pinned package includes `references/bootstrap.sh` for skill installs. It clones this repository. The native plugin never calls it. Confirm that packaging the installer meets rule 3.
-- The CLI can fall back to its own configuration for unset values. Review that fallback under rule 11.
-- Approving the native plugin allows its hooks to run bundled scripts without separate shell hook prompts. Review that distinction under rule 12.
-- `--install-deps` doesn't install `bash`, `python3`, `sqlite3` or the Revenium CLI. A stopped gateway cannot refresh the budget snapshot. Later runs can recover retained records and cumulative usage.
-- `requires_hermes: ">=0.21.5"` reflects support for `secret` fields. Earlier validation covered v2026.9.24 (0.21.5), v1.0.3 and a development build with Python 3.14. The 0.21.2 validator crashed on `requires_hermes`.
+- [Catalog rules reviewed](https://github.com/NousResearch/hermes-agent/blob/6030806d3896835294d4af8f54e28b274cc29bf6/plugin-catalog/README.md). Copy only `revenium.yaml` to `plugin-catalog/revenium.yaml` in `NousResearch/hermes-agent`. Use the title and description above.
+- Recheck rule 3 for the standalone bootstrap shipped alongside the native plugin and rule 12 for bundled scripts invoked by approved native hooks.
+- If packaged files change, repin both files to the published commit and repeat validation. Once the entry is available, test `hermes plugins install revenium --no-enable` in a new profile before claiming public installation works.
