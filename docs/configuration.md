@@ -120,6 +120,9 @@ The full schema, including the shipped non-LLM classifier fixture, is in
 never reads that file: its ticks take credentials and paths from Hermes, and a shell file
 there could run commands and override them. Plugin users set these values in the
 environment of the Hermes process or, where one exists, through the `config.json` key.
+The exception is the Revenium credentials and API URL: the plugin takes them from its own
+settings only and ignores `REVENIUM_API_KEY`, `REVENIUM_API_URL` and the ID variables in the
+Hermes environment. A blank API URL setting means `https://api.revenium.ai/profitstream`.
 
 ### Identity
 

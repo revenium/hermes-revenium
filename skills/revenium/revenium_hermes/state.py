@@ -12,6 +12,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from .settings import CLI_ENV_KEYS
+
 
 @dataclass(frozen=True)
 class StatePaths:
@@ -64,13 +66,16 @@ class StatePaths:
 
 # bash runs the file BASH_ENV names (sh: ENV) before any script, and imports
 # exported functions, which can shadow revenium or python3. None of that comes
-# from Hermes, so the plugin's scripts start without it.
-_SHELL_STARTUP_VARS = ("BASH_ENV", "ENV")
+# from Hermes, so the plugin's scripts start without it. The revenium CLI's own
+# variables are dropped too: the plugin's credentials, identity and endpoint
+# come from its settings alone, so a key or URL exported in the shell that
+# started Hermes must not reach a script that skips them.
+_DROPPED_VARS = frozenset(("BASH_ENV", "ENV", *CLI_ENV_KEYS))
 
 
 def script_base_env() -> dict:
     return {name: value for name, value in os.environ.items()
-            if name not in _SHELL_STARTUP_VARS and not name.startswith("BASH_FUNC_")}
+            if name not in _DROPPED_VARS and not name.startswith("BASH_FUNC_")}
 
 
 def _process_home() -> Path:

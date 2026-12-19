@@ -193,8 +193,8 @@ class ReveniumPlugin:
         recorded = read_json(paths.consent_file)
         if not (recorded.get("reportToRevenium") is True or recorded.get("enforceBudgets") is True):
             return TickPlan(False, "reporting and budget enforcement are off")
-        if not credentials.complete:
-            return TickPlan(False, "missing " + ", ".join(credentials.missing))
+        if not credentials.usable:
+            return TickPlan(False, credentials.problem())
         tools = missing_tools()
         if tools:
             return TickPlan(False, "not on PATH: " + ", ".join(tools))
@@ -300,6 +300,10 @@ class ReveniumPlugin:
             return 2
         paths = resolve_paths(self._home_resolver())
         credentials = resolve_credentials(self.ctx.get_config, self._get_secret)
+        if credentials.endpoint.error:
+            print(f"The Revenium API URL setting is invalid: {credentials.endpoint.error}. Nothing was sent. "
+                  f"Fix it, or clear it to use the default, with `hermes plugins config {PLUGIN}`.")
+            return 1
         if not credentials.complete:
             print(f"Add {', '.join(credentials.missing)} with `hermes plugins config {PLUGIN}`.")
             return 1
