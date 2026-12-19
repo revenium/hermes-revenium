@@ -3,9 +3,9 @@ repo: https://github.com/revenium/hermes-revenium
 sha: 6d13bd38cc8ea0e3cc08159e997473a2b2e98602
 subdir: skills/revenium
 description: >-
-  Track what each Hermes task and job costs, including retries and subagents.
-  Set spending limits and block further tool calls when a budget halt takes effect.
-  Metering and reporting are opt-in.
+  Track AI costs and token usage per task and job. Set budget guardrails to limit
+  agent spending and block further tool calls after a halt. Includes opt-in
+  metering and reporting for AI FinOps.
 maintainer: revenium
 category: general
 requires_hermes: ">=0.21.5"
