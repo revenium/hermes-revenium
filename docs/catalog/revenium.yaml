@@ -1,22 +1,17 @@
-# Draft entry for NousResearch/hermes-agent plugin-catalog/revenium.yaml.
-# Not submitted. The sha pins the release candidate on main.
 name: revenium
 repo: https://github.com/revenium/hermes-revenium
-sha: 6c901a2d82eb1edbc27d4b15f0a4ae1b7d095760
+sha: 6d13bd38cc8ea0e3cc08159e997473a2b2e98602
 subdir: skills/revenium
 description: >-
-  Track what Hermes spends on each job and block the next tool call on a budget halt.
-  All six switches default to off. Classification and optional value estimates send excerpts
-  to your model provider at your expense. Reporting includes earlier token usage, session
-  titles, job outcomes and tool errors. Subscriber IDs require separate consent.
-  Reporting and budgets need a Revenium account, bash, python3, sqlite3 and the Revenium
-  CLI. The gateway checks once a minute whether to run the bundled scripts.
+  Track AI costs and token usage per task and job. Set budget guardrails to limit
+  agent spending and block further tool calls after a halt. Includes opt-in
+  metering and reporting for AI FinOps.
 maintainer: revenium
 category: general
 requires_hermes: ">=0.21.5"
 version: "1.0.0"
 docs_url: https://github.com/revenium/hermes-revenium/tree/main/skills/revenium
-platforms: []
+platforms: [linux, macos]
 capabilities:
   provides_tools: []
   provides_hooks:
