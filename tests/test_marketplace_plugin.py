@@ -814,14 +814,15 @@ class PipelineTests(PluginHarness):
             self.assertEqual((False, "missing REVENIUM_API_KEY"), (plan.run, plan.reason), secret)
 
     def test_plan_passes_credentials_from_hermes_settings_and_secrets(self):
-        ctx, plugin, module = self.load({"report_to_revenium": True, **CREDENTIALS, "api_url": "https://x"})
+        ctx, plugin, module = self.load({"report_to_revenium": True, **CREDENTIALS,
+                                         "api_url": "https://api.dev.example.io/profitstream"})
         ctx.fire("pre_llm_call", session_id="s1")
         with mock.patch.object(module, "missing_tools", return_value=[]):
             plan = RecordingScheduler.created[0].plan()
         self.assertTrue(plan.run)
         self.assertEqual({"REVENIUM_API_KEY": SECRET, "REVENIUM_TEAM_ID": "team-1",
                           "REVENIUM_TENANT_ID": "tenant-1", "REVENIUM_OWNER_ID": "owner-1",
-                          "REVENIUM_API_URL": "https://x"}, dict(plan.env))
+                          "REVENIUM_API_URL": "https://api.dev.example.io/profitstream"}, dict(plan.env))
 
     def test_missing_tools_names_each_required_tool_the_path_lacks(self):
         _, _, module = self.load({})
@@ -958,6 +959,12 @@ class BudgetsActionTests(PluginHarness):
         self.assertEqual((str(self.home), str(self.state)), (env["HERMES_HOME"], env["REVENIUM_STATE_DIR"]))
         self.assertNotIn("stdout", kwargs)
         self.assertNotIn(SECRET, " ".join(argv) + out)
+
+    def test_budgets_run_the_setup_script_without_the_hosts_bash_env_file(self):
+        with mock.patch.dict(os.environ, {"BASH_ENV": str(self.tmp / "rc"), "BASH_FUNC_revenium%%": "() { :; }"}):
+            _, _, runner = self.budgets(hard_limit="50", period="MONTHLY")
+        env = runner.calls[0][1]["env"]
+        self.assertEqual([], [name for name in ("BASH_ENV", "BASH_FUNC_revenium%%") if name in env])
 
     def test_a_named_profile_creates_its_rules_under_its_own_agent_name(self):
         work = self.tmp / "profiles" / "work"
@@ -1135,40 +1142,46 @@ class DiagnosticsTests(PluginHarness):
         self.assertEqual([True, False], [report["consent"]["collectUsage"], report["consent"]["classifyTasks"]])
         self.assertTrue(any("hermes revenium consent adopt" in s for s in report["nextSteps"]))
 
-    def test_the_optional_api_url_reads_default_unless_set_and_is_never_called_missing(self):
+    def test_status_names_the_endpoint_and_whether_it_is_the_default_or_an_override(self):
         ctx, _, module = self.load({"report_to_revenium": True, **CREDENTIALS})
         with mock.patch.object(module, "missing_tools", return_value=[]):
             _, out = self.run_status(ctx)
             _, text = self.run_status(ctx, as_json=False)
-            ctx.settings["api_url"] = "https://x"
+            ctx.settings["api_url"] = "https://api.dev.example.io/profitstream"
             _, with_url = self.run_status(ctx)
-        self.assertEqual("default", json.loads(out)["credentials"]["REVENIUM_API_URL"])
-        url_line = [line for line in text.splitlines() if "REVENIUM_API_URL" in line][0]
-        self.assertNotIn("missing", url_line)
-        self.assertEqual("set", json.loads(with_url)["credentials"]["REVENIUM_API_URL"])
+            _, with_url_text = self.run_status(ctx, as_json=False)
+        self.assertEqual({"url": "https://api.revenium.ai/profitstream", "source": "plugin default"},
+                         json.loads(out)["apiEndpoint"])
+        self.assertIn("  API endpoint: https://api.revenium.ai/profitstream (plugin default)", text.splitlines())
+        self.assertEqual({"url": "https://api.dev.example.io/profitstream", "source": "plugin setting"},
+                         json.loads(with_url)["apiEndpoint"])
+        self.assertIn("  API endpoint: https://api.dev.example.io/profitstream (plugin setting)",
+                      with_url_text.splitlines())
+        self.assertNotIn("REVENIUM_API_URL", json.loads(out)["credentials"])
 
-    def test_status_warns_when_the_api_url_lacks_the_profitstream_path(self):
+    def test_status_refuses_an_api_url_without_the_profitstream_path(self):
         ctx, _, module = self.load({"report_to_revenium": True, **CREDENTIALS})
 
-        def url_warnings(url):
+        def status(url):
             ctx.settings["api_url"] = url
             with mock.patch.object(module, "missing_tools", return_value=[]):
-                _, out = self.run_status(ctx)
-            return [step for step in json.loads(out)["nextSteps"] if "/profitstream" in step]
+                code, out = self.run_status(ctx)
+            report = json.loads(out)
+            return code, report["apiEndpoint"].get("error", ""), [s for s in report["nextSteps"] if "/profitstream" in s]
 
-        self.assertEqual(1, len(url_warnings("https://api.dev.example.io")))
-        self.assertEqual(1, len(url_warnings("https://api.dev.example.io/")))
-        self.assertEqual([], url_warnings("https://api.dev.example.io/profitstream"))
-        self.assertEqual([], url_warnings("https://api.dev.example.io/profitstream/"))
-        self.assertEqual([], url_warnings(""))
+        for url in ("https://api.dev.example.io", "https://api.dev.example.io/"):
+            code, error, steps = status(url)
+            self.assertEqual((1, "its path does not end in /profitstream", 1), (code, error, len(steps)), url)
+        for url in ("https://api.dev.example.io/profitstream", "https://api.dev.example.io/profitstream/", ""):
+            self.assertEqual((0, "", []), status(url), url)
 
     def test_status_explains_an_api_url_that_cannot_be_parsed(self):
         ctx, _, module = self.load({"report_to_revenium": True, **CREDENTIALS, "api_url": "https://[api.example.io"})
         with mock.patch.object(module, "missing_tools", return_value=[]):
             code, out = self.run_status(ctx)
-        steps = json.loads(out)["nextSteps"]
-        self.assertEqual(0, code)
-        self.assertEqual(1, len([step for step in steps if "not a valid URL" in step]))
+        report = json.loads(out)
+        self.assertEqual((1, False), (code, report["ready"]))
+        self.assertEqual(1, len([step for step in report["nextSteps"] if "not a valid URL" in step]))
 
     def installer_owned_host(self, heartbeat, settings=None):
         self.state.mkdir(parents=True)
@@ -1197,6 +1210,227 @@ class DiagnosticsTests(PluginHarness):
         report = json.loads(out)
         self.assertEqual((1, False), (code, report["ready"]))
         self.assertTrue(any(step.startswith("Add REVENIUM_") for step in report["nextSteps"]))
+
+
+class EndpointIsolationTests(PluginHarness):
+    """The plugin alone picks where its CLI calls go. Nothing a skill install,
+    the CLI's own config.yaml or the shell that started Hermes holds may
+    change that, and a bad setting stops the calls instead of redirecting
+    them."""
+
+    PRODUCTION = "https://api.revenium.ai/profitstream"
+    CUSTOM = "https://api.dev.example.io/profitstream"
+    AMBIENT = {"REVENIUM_API_URL": "https://ambient.example.invalid/profitstream",
+               "REVENIUM_API_KEY": "ambient-key", "REVENIUM_TEAM_ID": "ambient-team",
+               "REVENIUM_TENANT_ID": "ambient-tenant", "REVENIUM_OWNER_ID": "ambient-owner",
+               "REVENIUM_ANALYTICS_API_URL": "https://ambient-analytics.example.invalid"}
+
+    def settings_module(self):
+        _, _, module = self.load({})
+        return sys.modules[module.__name__.rsplit(".", 1)[0] + ".settings"]
+
+    def test_a_missing_empty_or_blank_api_url_resolves_to_the_production_endpoint(self):
+        settings = self.settings_module()
+        for value in (None, "", "   ", "\t\n "):
+            endpoint = settings.resolve_api_url(value)
+            self.assertEqual((self.PRODUCTION, "plugin default", ""),
+                             (endpoint.url, endpoint.source, endpoint.error), repr(value))
+        for configured in ({}, {"api_url": ""}, {"api_url": "   "}):
+            credentials = settings.resolve_credentials(lambda key, default, c=configured: c.get(key, default),
+                                                       lambda key: SECRET)
+            self.assertEqual(self.PRODUCTION, credentials.env["REVENIUM_API_URL"], configured)
+
+    def test_an_explicit_endpoint_is_used_as_written(self):
+        settings = self.settings_module()
+        cases = {
+            self.CUSTOM: self.CUSTOM,
+            "https://api.dev.example.io/profitstream/": "https://api.dev.example.io/profitstream/",
+            "  https://api.dev.example.io:8443/profitstream  ": "https://api.dev.example.io:8443/profitstream",
+            "http://localhost:8080/profitstream": "http://localhost:8080/profitstream",
+            "http://127.0.0.1/profitstream": "http://127.0.0.1/profitstream",
+            "http://[::1]:9000/profitstream": "http://[::1]:9000/profitstream",
+        }
+        for value, expected in cases.items():
+            endpoint = settings.resolve_api_url(value)
+            self.assertEqual((expected, "plugin setting", ""), (endpoint.url, endpoint.source, endpoint.error), value)
+
+    def test_an_invalid_explicit_endpoint_is_refused_without_falling_back_or_repeating_it(self):
+        settings = self.settings_module()
+        cases = {
+            "api.revenium.ai/profitstream": "it is not an absolute http(s) URL",
+            "ftp://api.example.io/profitstream": "it is not an absolute http(s) URL",
+            "https:///profitstream": "it is not an absolute http(s) URL",
+            "http://api.example.io/profitstream": "plain http is only accepted for a local host",
+            "https://ops:hunter2@api.example.io/profitstream": "it contains a user name or password",
+            "https://api.example.io/profitstream?token=abc123": "it has a query string or fragment",
+            "https://api.example.io/profitstream#abc123": "it has a query string or fragment",
+            "https://api.example.io/profitstream?": "it has a query string or fragment",
+            "https://api.example.io": "its path does not end in /profitstream",
+            "https://api.example.io/meter": "its path does not end in /profitstream",
+            "https://[api.example.io/profitstream": "it is not a valid URL",
+            "https://api.example.io:99999/profitstream": "it is not a valid URL",
+            "https://api.exa mple.io/profitstream": "it contains spaces or control characters",
+            "https://api.example.io/profit\x00stream": "it contains spaces or control characters",
+            42: "it is not text",
+            True: "it is not text",
+        }
+        for value, reason in cases.items():
+            endpoint = settings.resolve_api_url(value)
+            self.assertEqual(("", "plugin setting"), (endpoint.url, endpoint.source), repr(value))
+            self.assertTrue(endpoint.error.startswith(reason), (value, endpoint.error))
+            self.assertFalse(any(secret in endpoint.error for secret in ("hunter2", "abc123", "ops")), endpoint.error)
+            credentials = settings.resolve_credentials(lambda key, default, v=value: v if key == "api_url" else "x",
+                                                       lambda key: SECRET)
+            self.assertNotIn("REVENIUM_API_URL", credentials.env, repr(value))
+            self.assertFalse(credentials.usable, repr(value))
+
+    def test_an_unreadable_api_url_setting_is_refused_rather_than_defaulted(self):
+        settings = self.settings_module()
+
+        def get_config(key, default):
+            if key == "api_url":
+                raise RuntimeError("config.yaml unreadable")
+            return "x"
+
+        credentials = settings.resolve_credentials(get_config, lambda key: SECRET)
+        self.assertEqual("invalid api_url: the setting could not be read", credentials.problem())
+        self.assertNotIn("REVENIUM_API_URL", credentials.env)
+
+    def test_an_invalid_endpoint_stops_the_tick_before_any_process_starts(self):
+        ctx, _, module = self.load({**GRANT_ALL, **CREDENTIALS, "api_url": "http://api.example.io/profitstream"})
+        ctx.fire("pre_llm_call", session_id="s1")
+        recorded = RecordingScheduler.created[0]
+        scheduler_mod = sys.modules[module.__name__.rsplit(".", 1)[0] + ".scheduler"]
+        starts = []
+        real = scheduler_mod.PipelineScheduler(recorded.paths, recorded.cron_script, recorded.plan,
+                                               runner=lambda argv, **kw: starts.append(argv))
+        with mock.patch.object(module, "missing_tools", return_value=[]):
+            self.assertEqual("skipped", real.tick())
+        self.assertEqual([], starts)
+        reason = json.loads(recorded.paths.plugin_runtime_file.read_text())["lastSkipReason"]
+        self.assertEqual("invalid api_url: plain http is only accepted for a local host such as localhost "
+                         "or 127.0.0.1", reason)
+
+    def test_an_invalid_endpoint_stops_budget_setup_before_the_script_runs(self):
+        runner = BudgetsActionTests.Runner()
+        self.ctx, _, _ = self.load({**CREDENTIALS, "api_url": "https://ops:hunter2@api.example.io/profitstream"},
+                                   command_runner=runner)
+        args = SimpleNamespace(action="budgets", hard_limit="50", period="MONTHLY", shadow_mode=False,
+                               autonomous=True, interactive=False)
+        with mock.patch("builtins.print") as printed:
+            code = self.ctx.cli["revenium"][1](args)
+        out = "\n".join(str(c.args[0]) for c in printed.call_args_list)
+        self.assertEqual((1, []), (code, runner.calls))
+        self.assertIn("The Revenium API URL setting is invalid: it contains a user name or password", out)
+        self.assertFalse(any(secret in out for secret in ("hunter2", SECRET)), out)
+        self.assertFalse((self.state / "config.json").exists())
+
+    def test_status_reports_an_invalid_endpoint_without_exposing_it_or_the_key(self):
+        ctx, _, module = self.load({"report_to_revenium": True, **CREDENTIALS,
+                                    "api_url": "https://ops:hunter2@api.example.io/profitstream?token=abc123"})
+        with mock.patch.object(module, "missing_tools", return_value=[]):
+            code, out = DiagnosticsTests.run_status(self, ctx)
+            _, text = DiagnosticsTests.run_status(self, ctx, as_json=False)
+        report = json.loads(out)
+        self.assertEqual((1, False), (code, report["ready"]))
+        self.assertEqual({"url": None, "source": "plugin setting",
+                          "error": "it contains a user name or password; the API key setting carries the "
+                                   "credential"}, report["apiEndpoint"])
+        self.assertIn("  API endpoint: none, the plugin setting is invalid (it contains a user name or password; "
+                      "the API key setting carries the credential)", text.splitlines())
+        for leaked in ("hunter2", "abc123", "ops:", SECRET):
+            self.assertNotIn(leaked, out + text)
+
+    # ── the real scripts, with every competing source planted ──────────
+
+    def plant_competing_sources(self):
+        """A crontab install's env file and the CLI's own config.yaml, both
+        pointing elsewhere. AMBIENT plays the shell that started Hermes."""
+        config_dir = self.tmp / ".config" / "revenium"
+        config_dir.mkdir(parents=True)
+        (config_dir / "config.yaml").write_text(
+            "key: cli-config-key\napi-url: https://cli-config.example.invalid/profitstream\nteam-id: cli-team\n")
+        self.state.mkdir(parents=True, exist_ok=True)
+        (self.state / "env").write_text("REVENIUM_API_URL=https://env-file.example.invalid/profitstream\n"
+                                        "REVENIUM_API_KEY=env-file-key\nREVENIUM_TEAM_ID=env-file-team\n")
+        self.bin = self.tmp / ".local" / "bin"
+        self.bin.mkdir(parents=True, exist_ok=True)
+        self.cli_log = self.tmp / "revenium-calls.log"
+        fake = self.bin / "revenium"
+        fake.write_text(textwrap.dedent(f"""\
+            #!/bin/bash
+            printf '%s|%s|%s|%s|%s\\n' "$1 $2" "${{REVENIUM_API_URL-<unset>}}" "${{REVENIUM_API_KEY-<unset>}}" \\
+              "${{REVENIUM_TEAM_ID-<unset>}}" "${{REVENIUM_ANALYTICS_API_URL-<unset>}}" >> "{self.cli_log}"
+            for a in "$@"; do [[ "$a" == "--help" ]] && exit 0; done
+            case "$*" in
+              "config show"*) echo "Team ID:    TEAM01" ;;
+              *"budget-rules list"*) echo '[]' ;;
+              *"budget-rules create"*) echo '{{"id": "NEW01"}}' ;;
+              *) echo '{{}}' ;;
+            esac
+            """))
+        fake.chmod(0o755)
+        self.process_env = {**self.AMBIENT, "HOME": str(self.tmp), "PATH": f"{self.bin}:/usr/bin:/bin"}
+        # $HOME/.local/bin is the one place ensure_path cannot shadow, so no
+        # real revenium CLI on this host can run with real credentials.
+        resolved = subprocess.run(
+            ["bash", "-c", 'source "$1/common.sh"; ensure_path; command -v revenium', "_",
+             str(self.plugin_dir / "scripts")],
+            capture_output=True, text=True, env={**os.environ, **self.process_env}).stdout.strip()
+        if resolved != str(fake):
+            raise RuntimeError(f"scripts would run {resolved!r}, not the fake CLI; refusing to continue")
+
+    def cli_calls(self):
+        lines = self.cli_log.read_text().splitlines() if self.cli_log.exists() else []
+        return [tuple(line.split("|")) for line in lines]
+
+    def tick_with_real_cron(self, settings):
+        self.plant_competing_sources()
+        # A rule and a queued tool event, so the guardrail and tool-event
+        # stages make CLI calls of their own.
+        (self.state / "config.json").write_text('{"ruleIds": ["r1"]}')
+        (self.state / "tool-events").mkdir(exist_ok=True)
+        (self.state / "tool-events" / "s1.jsonl").write_text(
+            '{"sid":"s1","ts":1700000000,"tool":"terminal","tool_call_id":"t1",'
+            '"duration_ms":5,"success":true,"error":null,"sid_source":"payload"}\n')
+        ctx, _, module = self.load({**GRANT_ALL, **CREDENTIALS, **settings})
+        ctx.fire("pre_llm_call", session_id="s1")
+        recorded = RecordingScheduler.created[0]
+        scheduler_mod = sys.modules[module.__name__.rsplit(".", 1)[0] + ".scheduler"]
+        with mock.patch.object(module, "missing_tools", return_value=[]), \
+                mock.patch.dict(os.environ, self.process_env):
+            outcome = scheduler_mod.PipelineScheduler(recorded.paths, recorded.cron_script, recorded.plan).tick()
+        return outcome, self.cli_calls()
+
+    def assert_every_call_used(self, calls, url):
+        self.assertNotEqual([], calls)
+        self.assertEqual({(url, SECRET, "team-1", "<unset>")}, {call[1:] for call in calls}, calls)
+
+    def test_a_scheduled_tick_sends_every_cli_call_to_the_default_endpoint_whatever_else_is_configured(self):
+        outcome, calls = self.tick_with_real_cron({})
+        self.assertEqual("ok", outcome)
+        self.assertLessEqual({"config show", "guardrails enforcement-rules", "meter tool-event"},
+                             {call[0] for call in calls})
+        self.assert_every_call_used(calls, self.PRODUCTION)
+
+    def test_a_scheduled_tick_sends_every_cli_call_to_an_explicit_endpoint_whatever_else_is_configured(self):
+        outcome, calls = self.tick_with_real_cron({"api_url": self.CUSTOM})
+        self.assertEqual("ok", outcome)
+        self.assert_every_call_used(calls, self.CUSTOM)
+
+    def test_budget_setup_sends_every_cli_call_to_the_same_endpoint_as_the_scheduled_tick(self):
+        runner = RealSetupRunner(self, rules=[])
+        runner.env_overrides = {}  # HOME and PATH come from process_env, as they would from Hermes
+        self.plant_competing_sources()
+        self.ctx, _, _ = self.load({**CREDENTIALS, "api_url": self.CUSTOM}, command_runner=runner)
+        args = SimpleNamespace(action="budgets", hard_limit="50", period="MONTHLY", shadow_mode=False,
+                               autonomous=False, interactive=False)
+        with mock.patch("builtins.print"), mock.patch.dict(os.environ, self.process_env):
+            code = self.ctx.cli["revenium"][1](args)
+        calls = self.cli_calls()
+        self.assertEqual(0, code, runner.completed.stderr)
+        self.assertIn("guardrails budget-rules", {call[0] for call in calls})
+        self.assert_every_call_used(calls, self.CUSTOM)
 
 
 class SchedulerTests(unittest.TestCase):
@@ -1266,6 +1500,31 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(str(self.paths.state_dir), env["REVENIUM_STATE_DIR"])
         self.assertNotIn(SECRET, (self.paths.state_dir / "plugin-runtime.json").read_text())
 
+    def test_a_tick_drops_shell_startup_files_and_exported_functions_from_its_environment(self):
+        plan = self.scheduler_mod.TickPlan(True, "", {"REVENIUM_API_KEY": SECRET})
+        inherited = {"BASH_ENV": str(self.tmp / "rc"), "ENV": str(self.tmp / "rc"),
+                     "BASH_FUNC_revenium%%": "() { echo hijacked; }", "LANG": "C.UTF-8"}
+        with mock.patch.dict(os.environ, inherited):
+            self.make(plan).tick()
+        _, env = self.runs[0]
+        self.assertEqual([], [name for name in ("BASH_ENV", "ENV", "BASH_FUNC_revenium%%") if name in env])
+        self.assertEqual(("C.UTF-8", SECRET), (env["LANG"], env["REVENIUM_API_KEY"]))
+
+    def test_a_tick_takes_credentials_and_endpoint_from_its_plan_not_the_process_environment(self):
+        plan = self.scheduler_mod.TickPlan(True, "", {"REVENIUM_API_KEY": SECRET,
+                                                      "REVENIUM_API_URL": "https://api.revenium.ai/profitstream"})
+        inherited = {"REVENIUM_API_URL": "https://ambient.example.invalid/profitstream",
+                     "REVENIUM_API_KEY": "ambient-key", "REVENIUM_TEAM_ID": "ambient-team",
+                     "REVENIUM_ANALYTICS_API_URL": "https://ambient-analytics.example.invalid",
+                     "REVENIUM_CRON_SETTLE_SECONDS": "30"}
+        with mock.patch.dict(os.environ, inherited):
+            self.make(plan).tick()
+        _, env = self.runs[0]
+        self.assertEqual(("https://api.revenium.ai/profitstream", SECRET),
+                         (env["REVENIUM_API_URL"], env["REVENIUM_API_KEY"]))
+        self.assertEqual([], [name for name in ("REVENIUM_TEAM_ID", "REVENIUM_ANALYTICS_API_URL") if name in env])
+        self.assertEqual("30", env["REVENIUM_CRON_SETTLE_SECONDS"])
+
     def test_a_second_process_skips_a_tick_another_ran_under_50_seconds_ago(self):
         plan = self.scheduler_mod.TickPlan(True, "", {})
         self.state_mod.write_json_atomic(self.paths.plugin_runtime_file, {"lastTickStartedAt": 9_951.0})
@@ -1316,6 +1575,22 @@ class HookStderrTests(unittest.TestCase):
         self.assertIn("ok[31m red end", messages[0])
         self.assertTrue(all(len(m) <= 500 + len("revenium: pre_llm_call.sh: ") for m in messages))
         self.assertTrue(any(m.endswith("x" * 500) for m in messages))
+
+    def test_a_hook_script_runs_without_the_hosts_bash_env_file_or_exported_functions(self):
+        ran = self.tmp / "bash-env-ran"
+        rc = self.tmp / "rc"
+        rc.write_text(f'touch "{ran}"\n')
+        body = (f'state=clean\n[ -e "{ran}" ] && state=bash-env-ran\n'
+                'declare -F revenium >/dev/null && state="$state+function-imported"\n'
+                'printf \'{"context": "%s"}\\n\' "$state"\n')
+        with mock.patch.dict(os.environ, {"BASH_ENV": str(rc), "BASH_FUNC_revenium%%": "() { echo hijacked; }"}):
+            self.assertEqual({"context": "clean"}, self.run_script(body))
+
+    def test_a_hook_script_gets_no_revenium_credentials_or_endpoint_from_the_host(self):
+        body = 'printf \'{"context": "%s|%s"}\\n\' "${REVENIUM_API_URL-unset}" "${REVENIUM_API_KEY-unset}"\n'
+        with mock.patch.dict(os.environ, {"REVENIUM_API_URL": "https://ambient.example.invalid/profitstream",
+                                          "REVENIUM_API_KEY": "ambient-key"}):
+            self.assertEqual({"context": "unset|unset"}, self.run_script(body))
 
     def test_a_silent_hook_logs_nothing(self):
         with captured_logs("revenium_hermes", logging.WARNING) as records:

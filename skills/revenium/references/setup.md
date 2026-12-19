@@ -2,7 +2,7 @@
 
 For a skill install, run `setup-guardrails.sh --interactive` to create or replace a budget. The script collects your answers, calls `revenium guardrails budget-rules create` and writes `ruleIds` to `~/.hermes/state/revenium/config.json`. Rules default to enforcing. Pass `--shadow-mode` to record breaches without blocking traffic.
 
-For the `revenium` plugin, use `hermes revenium status` and `hermes revenium budgets --interactive`. You do not need a second scheduler or classifier.
+For the `revenium` plugin, use `hermes revenium status` and `hermes revenium budgets --interactive`. You do not need a second scheduler or classifier. The plugin takes its credentials and API URL from its own settings, so `revenium config show` does not show what the plugin uses; `hermes revenium status` does.
 
 ## Initial setup
 
@@ -86,7 +86,8 @@ bash ~/.hermes/skills/revenium/scripts/install-hooks.sh --all-profiles --auto-ac
 Revenium tracks spend by assigning each profile a distinct AGENT. `--all-profiles` defaults
 `REVENIUM_AGENT_NAME` to **`Hermes-<profile>`** for named profiles (and `Hermes`
 for the default profile). To override a name, set `REVENIUM_AGENT_NAME`
-in the profile's crontab environment or its state directory's `env` file.
+in the profile's crontab environment or its state directory's `env` file. The native plugin
+ignores the `env` file and names each profile's agent itself.
 
 The AGENT dimension (`--agent`) identifies the profile. For ORGANIZATION, set
 `organizationName` in `config.json` to the company or product (e.g. `tableforone`).
@@ -146,7 +147,8 @@ The three agents (`Hermes-gtm-alice`, `Hermes-gtm-bob`,
 `Hermes-gtm-carol`) share one squad (`gtm-fleet`).
 
 - `install-cron.sh` does not set `REVENIUM_SQUAD_NAME` in the crontab.
-  Use the `env` file or export the variable in a wrapper.
+  Use the `env` file or export the variable in a wrapper. The native plugin
+  does not read the `env` file; export the variable in the Hermes process instead.
 - Running `hermes-report.sh` by hand does **not** source the `env` file;
   only `cron.sh` does. A manual run needs the variable exported in the
   calling shell.

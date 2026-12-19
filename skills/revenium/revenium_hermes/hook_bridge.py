@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import subprocess
 from pathlib import Path
 from typing import Any, Mapping, Optional
+
+from .state import script_base_env
 
 logger = logging.getLogger("revenium_hermes")
 
@@ -84,7 +85,7 @@ def run_hook_script(script: Path, event: str, kwargs: Mapping[str, Any], env: Ma
             capture_output=True,
             text=True,
             timeout=HOOK_TIMEOUT_SECONDS,
-            env={**os.environ, **env},
+            env={**script_base_env(), **env},
             check=False,
         )
     except subprocess.TimeoutExpired:

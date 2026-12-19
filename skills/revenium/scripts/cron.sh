@@ -29,7 +29,11 @@ then
   exit 0
 fi
 
-if [[ -f "${ENV_FILE}" ]]; then
+# The env file belongs to the crontab install. The plugin's scheduler supplies
+# credentials, routing and state paths from Hermes, and sourcing a shell file
+# here would let it run commands and override every one of them, so a plugin
+# tick never reads it. The test runs before the file is opened.
+if [[ "${REVENIUM_CRON_RUNNER:-crontab}" != "plugin" && -f "${ENV_FILE}" ]]; then
   set -o allexport
   # shellcheck source=/dev/null
   source "${ENV_FILE}"
@@ -37,7 +41,7 @@ if [[ -f "${ENV_FILE}" ]]; then
 fi
 
 # quick-260813-wnz (LOG-03): there was no rotation anywhere and one profile's
-# log reached 646 MB. Rotate once per tick, after ENV_FILE overrides apply
+# log reached 646 MB. Rotate once per tick, after any ENV_FILE overrides apply
 # and while cron.lock is still held above (serializes against a concurrent
 # tick). No `|| true` needed -- the helper returns 0 unconditionally.
 rotate_log_if_needed "${LOG_FILE}"

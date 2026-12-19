@@ -72,7 +72,7 @@ Revoking budget enforcement stops the hooks from blocking. It does not erase a h
 
 ## Credentials
 
-The plugin keeps the API key in the profile's `.env` and the Team, Tenant and User IDs under `plugins.entries.revenium.settings` in `config.yaml`. For reporting, it passes credentials to the Revenium CLI through environment variables. The CLI can still read defaults such as the API URL from `~/.config/revenium/config.yaml`.
+The plugin keeps the API key in the profile's `.env` and the Team, Tenant and User IDs under `plugins.entries.revenium.settings` in `config.yaml`. For reporting and budget setup, it passes the credentials and the API URL to the Revenium CLI through environment variables, so the CLI's own `~/.config/revenium/config.yaml` and any Revenium variables exported in the shell that started Hermes have no effect on where the plugin sends data. A blank API URL setting means `https://api.revenium.ai/profitstream`.
 
 A skill install stores credentials in the Revenium CLI's config file through `revenium config set`.
 

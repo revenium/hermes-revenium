@@ -10,7 +10,6 @@ cumulative totals and its ledgers.
 from __future__ import annotations
 
 import logging
-import os
 import subprocess
 import threading
 import time
@@ -19,7 +18,7 @@ from pathlib import Path
 from typing import Callable, Mapping, Optional
 
 from .ownership import crontab_owns_pipeline
-from .state import StatePaths, read_json, write_json_atomic
+from .state import StatePaths, read_json, script_base_env, write_json_atomic
 
 logger = logging.getLogger("revenium_hermes")
 
@@ -96,7 +95,7 @@ class PipelineScheduler:
             return self._record(now, "skipped", plan.reason)
         self._record(now, "running", "")
         env = {
-            **os.environ,
+            **script_base_env(),
             **plan.env,
             **self._paths.script_env(),
             "REVENIUM_CRON_RUNNER": "plugin",

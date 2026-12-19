@@ -272,6 +272,37 @@ class CronHeartbeatTests(ScriptHarness):
         self.assertRegex((self.state / "cron-heartbeat").read_text().strip(), r"^\d{10}$")
 
 
+class LegacyEnvFileTests(ScriptHarness):
+    """The crontab install's env file is a shell file. A plugin tick carries
+    credentials from Hermes, so it must never evaluate that file."""
+
+    def plant_env_file(self):
+        self.ran = self.tmp / "env-file-ran"
+        (self.state / "env").write_text(f'touch "{self.ran}"\nREVENIUM_API_KEY=from-env-file\n')
+        key_log = self.tmp / "keys.log"
+        fake = self.bin / "revenium"
+        fake.write_text(f'#!/bin/bash\necho "$REVENIUM_API_KEY" >> "{key_log}"\nexit 0\n')
+        fake.chmod(0o755)
+        self.consent(ALL)
+        return key_log
+
+    def test_a_plugin_tick_never_evaluates_the_env_file_or_takes_its_credentials(self):
+        key_log = self.plant_env_file()
+        self.run_script("cron.sh", REVENIUM_CRON_RUNNER="plugin", REVENIUM_API_KEY="from-hermes")
+        self.assertFalse(self.ran.exists())
+        keys = key_log.read_text().splitlines()
+        self.assertNotEqual([], keys)
+        self.assertEqual({"from-hermes"}, set(keys))
+
+    def test_a_crontab_tick_still_applies_the_env_file(self):
+        key_log = self.plant_env_file()
+        self.run_script("cron.sh", REVENIUM_API_KEY="from-crontab-line")
+        self.assertTrue(self.ran.exists())
+        keys = key_log.read_text().splitlines()
+        self.assertNotEqual([], keys)
+        self.assertEqual({"from-env-file"}, set(keys))
+
+
 class AlertMigrationGateTests(ScriptHarness):
     def migration_calls(self):
         return [call for call in self.cli_calls() if call.startswith("alerts budget list")]

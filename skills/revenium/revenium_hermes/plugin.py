@@ -18,8 +18,8 @@ from .classifier_loader import load_classifier_package
 from .hook_bridge import run_hook_script
 from .scheduler import PipelineScheduler, TickPlan
 from .settings import CONSENT_SETTINGS, Credentials, consent_from_settings, resolve_credentials
-from .state import (StatePaths, current_hermes_home, read_json, resolve_paths, sync_consent,
-                    write_json_atomic)
+from .state import (StatePaths, current_hermes_home, read_json, resolve_paths, script_base_env,
+                    sync_consent, write_json_atomic)
 
 logger = logging.getLogger("revenium_hermes")
 
@@ -193,8 +193,8 @@ class ReveniumPlugin:
         recorded = read_json(paths.consent_file)
         if not (recorded.get("reportToRevenium") is True or recorded.get("enforceBudgets") is True):
             return TickPlan(False, "reporting and budget enforcement are off")
-        if not credentials.complete:
-            return TickPlan(False, "missing " + ", ".join(credentials.missing))
+        if not credentials.usable:
+            return TickPlan(False, credentials.problem())
         tools = missing_tools()
         if tools:
             return TickPlan(False, "not on PATH: " + ", ".join(tools))
@@ -300,6 +300,10 @@ class ReveniumPlugin:
             return 2
         paths = resolve_paths(self._home_resolver())
         credentials = resolve_credentials(self.ctx.get_config, self._get_secret)
+        if credentials.endpoint.error:
+            print(f"The Revenium API URL setting is invalid: {credentials.endpoint.error}. Nothing was sent. "
+                  f"Fix it, or clear it to use the default, with `hermes plugins config {PLUGIN}`.")
+            return 1
         if not credentials.complete:
             print(f"Add {', '.join(credentials.missing)} with `hermes plugins config {PLUGIN}`.")
             return 1
@@ -307,7 +311,7 @@ class ReveniumPlugin:
         argv += ["--interactive"] if interactive else ["--hard-limit", str(hard_limit), "--period", str(period)]
         if getattr(args, "shadow_mode", False):
             argv.append("--shadow-mode")
-        env = {**os.environ, **credentials.env, **paths.script_env()}
+        env = {**script_base_env(), **credentials.env, **paths.script_env()}
         code, outcome = self._run_setup_script(argv, env)
         if code != 0 or outcome != SETUP_COMPLETED:
             return code
