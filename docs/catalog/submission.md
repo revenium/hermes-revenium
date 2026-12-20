@@ -6,7 +6,7 @@ Add Revenium for Hermes: opt-in task costs and budget controls
 
 ## PR description
 
-This entry pins the [Revenium plugin](https://github.com/revenium/hermes-revenium/tree/6d13bd38cc8ea0e3cc08159e997473a2b2e98602/skills/revenium) at `6d13bd38cc8ea0e3cc08159e997473a2b2e98602` (1.0.0, Linux and macOS, Hermes 0.21.5 or later). It groups model usage by task and job, including retries and subagents. Local usage capture requires no account. Reporting and budgets require a Revenium account.
+This entry pins the [Revenium plugin](https://github.com/revenium/hermes-revenium/tree/697ff965487f962d51fb7a41659ded0eb7ed6ba0/skills/revenium) at `697ff965487f962d51fb7a41659ded0eb7ed6ba0` (1.0.0, Linux and macOS, Hermes 0.21.5 or later). It groups model usage by task and job, including retries and subagents. Local usage capture requires no account. Reporting and budgets require a Revenium account.
 
 All six switches default to off on a fresh install. Only a Boolean `true` grants consent. An existing skill install keeps control of its consent record until the operator runs `hermes revenium consent adopt`.
 
@@ -21,7 +21,7 @@ The plugin registers `on_session_end`, `on_session_finalize`, `post_llm_call`, `
 - The reporter reads `state.db` for session totals and `session_model_usage`. The plugin shares `<HERMES_HOME>/state/revenium/` with the skill. Uninstalling the plugin leaves those records in place.
 - `agent.secret_scope.get_secret` reads the API key from the profile's secret store (`.env`). The plugin passes it as `REVENIUM_API_KEY` to the CLI. Team, Tenant and User IDs are ordinary settings. A blank `api_url` selects `https://api.revenium.ai/profitstream`. An invalid override prevents sending. Neither shell variables nor a prior CLI or skill installation select the native endpoint.
 
-The package also includes `references/bootstrap.sh` for the separate GitHub skill installer. That script runs the installer already in the package and downloads nothing. The native plugin does not invoke it, install a crontab or update itself.
+The package also includes `references/bootstrap.sh` for the separate GitHub skill installer. That script runs the installer already in the package and downloads nothing. The native plugin does not invoke it, install a crontab or update itself. The bundled skill never asks for credentials in chat; it directs users to `hermes plugins config revenium` or a local installer prompt.
 
 ### Verification
 
