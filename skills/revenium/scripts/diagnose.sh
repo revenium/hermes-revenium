@@ -238,13 +238,13 @@ if [[ -f "${SKILL_DIR}/scripts/plugin-status.sh" ]]; then
   echo "--- stored plugin-status.json (written by the cron, not by this run) ---"
   cat "${PLUGIN_STATUS_FILE}" 2>/dev/null || echo "(absent — the cron has not run a health check yet)"
 else
-  echo "(plugin-status.sh absent — stale skill tree; re-run references/bootstrap.sh)"
+  echo "(plugin-status.sh absent — stale skill tree; reinstall the skill from a checkout)"
 fi
 echo ""
 if [[ -f "${SKILL_DIR}/scripts/hooks-status.sh" ]]; then
   REVENIUM_LOG_FILE=/dev/null bash "${SKILL_DIR}/scripts/hooks-status.sh" 2>&1 | head -25
 else
-  echo "(hooks-status.sh absent — stale skill tree; re-run references/bootstrap.sh)"
+  echo "(hooks-status.sh absent — stale skill tree; reinstall the skill from a checkout)"
 fi
 echo ""
 echo "NOTE: unapproved hooks cost you tool-events only, never completions."

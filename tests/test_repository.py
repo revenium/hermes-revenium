@@ -423,7 +423,7 @@ class RepositoryTests(unittest.TestCase):
             SKILL / 'references' / 'halt-survivability.md',
             SKILL / 'references' / 'task-classification.md',
             SKILL / 'references' / 'job-declaration.md',
-            # BUG-5 — bootstrap fetches scripts/ + plugins/ after `hermes skills install`
+            # BUG-5 — bootstrap hands off to the bundled installer (never downloads)
             SKILL / 'references' / 'bootstrap.sh',
             SKILL / 'scripts' / 'common.sh',
             SKILL / 'scripts' / 'install-cron.sh',
@@ -1030,8 +1030,9 @@ class RepositoryTests(unittest.TestCase):
         could not catch it — the file was always present in the *repo*; it just never
         reached the *bundle*.
 
-        `plugins/` is not in `_ALLOWED_SUPPORT_DIRS`, so the bootstrap clone remains
-        genuinely required. This test only guarantees the bootstrap is reachable.
+        `plugins/` is not in `_ALLOWED_SUPPORT_DIRS`, so a skills-install copy has no
+        runtime. The bootstrap no longer downloads one; it tells the operator how to
+        get a complete copy. This test only guarantees the bootstrap is reachable.
         """
         local_link_re = re.compile(
             r"(?:\]\(|`|(?:^|[\s\"\']))"
@@ -1952,98 +1953,110 @@ exit 0
             for rule in data['rules']:
                 self.assertNotIn('_idIsConfiguredSpace', rule)
 
-    def test_bootstrap_update_refreshes_a_stale_tree(self):
-        """bootstrap.sh --update refreshes an existing install; bare does not.
+    def test_bootstrap_never_downloads_and_only_runs_the_bundled_installer(self):
+        """bootstrap.sh runs the installer shipped with the skill and fetches nothing.
 
-        The presence check (`scripts/install.sh` exists -> skip fetch) is a
-        permanent latch on any host that has installed once: every later
-        `hermes skills install` + bootstrap hands off to whatever installer is
-        already on disk. Nothing errors, so a host running months-old scripts is
-        indistinguishable from a current one. `hermes skills install` itself
-        cannot compensate — it resolves the repo's DEFAULT BRANCH and only ships
-        SKILL.md plus referenced files, never scripts/ or plugins/.
-
-        The refresh must also be non-destructive. Operators keep host-only
-        scripts beside the shipped ones (a fleet cron wrapper exists in no
-        clone), so refreshing by rm -rf + copy would silently delete them and
-        take the fleet's metering with them. Overlay, don't replace.
+        It used to clone the repository's default branch when scripts/ was missing
+        and on --update. The Hermes plugin catalog pins a commit, and a setup step
+        that fetches a moving branch runs code nobody reviewed at that commit. A
+        reachable repository (REVENIUM_SKILL_REPO) and git, curl and wget on PATH
+        must all go unused in every case: complete bundle, missing runtime, --update.
         """
         import os
         import shutil
+        import stat
         import subprocess
         import tempfile
 
-        tmp = tempfile.mkdtemp(prefix='gsd-bootstrap-update-')
-        try:
-            dest = os.path.join(tmp, 'dest')
-            origin = os.path.join(tmp, 'origin', 'skills', 'revenium')
-            os.makedirs(os.path.join(dest, 'scripts'))
-            os.makedirs(os.path.join(dest, 'plugins', 'revenium-classifier'))
-            os.makedirs(os.path.join(dest, 'references'))
-            os.makedirs(os.path.join(origin, 'scripts'))
-            os.makedirs(os.path.join(origin, 'plugins', 'revenium-classifier'))
-
-            def write(path, content, mode=None):
+        with tempfile.TemporaryDirectory(prefix='bootstrap-offline-') as tmp:
+            calls = os.path.join(tmp, 'network-calls')
+            fake_bin = os.path.join(tmp, 'bin')
+            os.makedirs(fake_bin)
+            for tool in ('git', 'curl', 'wget'):
+                path = os.path.join(fake_bin, tool)
                 with open(path, 'w') as fh:
-                    fh.write(content)
-                if mode:
-                    os.chmod(path, mode)
+                    fh.write(f'#!/bin/sh\necho "{tool} $*" >> "{calls}"\nexit 1\n')
+                os.chmod(path, os.stat(path).st_mode | stat.S_IEXEC)
+            env = {**os.environ, 'PATH': fake_bin + os.pathsep + os.environ['PATH'],
+                   'REVENIUM_SKILL_REPO': os.path.join(tmp, 'reachable-repo')}
 
-            # Stale install, plus a host-only script that exists in no clone.
-            write(os.path.join(dest, 'scripts', 'install.sh'), 'echo STALE\n')
-            write(os.path.join(dest, 'scripts', 'cron-fleet.sh'), 'HOST_ONLY\n')
-            shutil.copy(SKILL / 'references' / 'bootstrap.sh',
-                        os.path.join(dest, 'references'))
+            def skill(name, complete):
+                dest = os.path.join(tmp, name)
+                os.makedirs(os.path.join(dest, 'references'))
+                shutil.copy(SKILL / 'references' / 'bootstrap.sh',
+                            os.path.join(dest, 'references'))
+                if complete:
+                    os.makedirs(os.path.join(dest, 'scripts'))
+                    os.makedirs(os.path.join(dest, 'plugins', 'revenium-classifier'))
+                    with open(os.path.join(dest, 'scripts', 'install.sh'), 'w') as fh:
+                        fh.write('echo "BUNDLED INSTALLER $*"\n')
+                return dest
 
-            # The "remote" carrying a newer installer and a brand-new script.
-            write(os.path.join(origin, 'scripts', 'install.sh'),
-                  '#!/usr/bin/env bash\necho FRESH\n')
-            write(os.path.join(origin, 'scripts', 'newly-added.sh'), 'NEW\n')
-            write(os.path.join(origin, 'plugins', 'revenium-classifier',
-                               'plugin.yaml'), 'name: revenium-classifier\n')
-            repo_root = os.path.join(tmp, 'origin')
-            for cmd in (['git', 'init', '-q'], ['git', 'add', '-A'],
-                        ['git', '-c', 'user.email=t@t', '-c', 'user.name=t',
-                         'commit', '-qm', 'seed']):
-                subprocess.run(cmd, cwd=repo_root, check=True,
-                               capture_output=True)
+            def listing(dest):
+                return sorted(os.path.relpath(os.path.join(d, f), dest)
+                              for d, _, files in os.walk(dest) for f in files)
 
-            boot = os.path.join(dest, 'references', 'bootstrap.sh')
-            env = {**os.environ, 'REVENIUM_SKILL_REPO': repo_root}
+            def run(dest, *args):
+                return subprocess.run(
+                    ['bash', os.path.join(dest, 'references', 'bootstrap.sh'), *args],
+                    env=env, capture_output=True, text=True, timeout=60)
 
-            def installer():
-                with open(os.path.join(dest, 'scripts', 'install.sh')) as fh:
-                    return fh.read()
+            complete = skill('complete', True)
+            r = run(complete, '--all-profiles', '--non-interactive')
+            self.assertEqual(0, r.returncode, r.stderr)
+            self.assertIn('BUNDLED INSTALLER --all-profiles --non-interactive', r.stdout,
+                          'flags must pass through to the bundled installer')
 
-            # Bare run: must NOT refresh, and must say how to.
-            r = subprocess.run(['bash', boot], env=env, capture_output=True,
-                               text=True, timeout=60)
-            self.assertIn('STALE', installer(),
-                          'a bare run must keep the existing tree')
-            self.assertIn('--update', r.stdout,
-                          'skipping the fetch must tell the operator how to '
-                          'force one — a silent skip is why stale hosts persist')
+            missing = skill('missing', False)
+            before = listing(missing)
+            r = run(missing)
+            self.assertEqual(1, r.returncode)
+            self.assertIn('plugin catalog', r.stderr)
+            self.assertIn('README.md#skill-installation', r.stderr)
+            self.assertEqual(before, listing(missing),
+                             'a skill without a runtime must be left exactly as it was')
 
-            # --update: refreshes, and preserves the host-only file.
-            r = subprocess.run(['bash', boot, '--update'], env=env,
-                               capture_output=True, text=True, timeout=60)
-            self.assertIn('FRESH', installer(),
-                          f'--update must overwrite the stale installer\n{r.stdout}')
-            self.assertTrue(
-                os.path.isfile(os.path.join(dest, 'scripts', 'newly-added.sh')),
-                'a script added upstream must arrive on --update',
-            )
-            with open(os.path.join(dest, 'scripts', 'cron-fleet.sh')) as fh:
-                self.assertIn(
-                    'HOST_ONLY', fh.read(),
-                    'the refresh deleted a host-only script — on a fleet host '
-                    'that is the cron wrapper, and deleting it stops all metering',
-                )
-            # --update is consumed, never forwarded to install.sh (which would
-            # reject it as an unknown flag and abort the whole setup).
-            self.assertNotIn('unknown flag', (r.stdout + r.stderr))
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
+            for flag in ('--update', '--refresh'):
+                r = run(complete, flag)
+                self.assertEqual(2, r.returncode, flag)
+                self.assertIn('no longer downloads', r.stderr)
+                self.assertNotIn('BUNDLED INSTALLER', r.stdout,
+                                 f'{flag} must stop before running any installer')
+
+            self.assertFalse(os.path.exists(calls),
+                             'bootstrap invoked a network tool: '
+                             + (open(calls).read() if os.path.exists(calls) else ''))
+
+    def test_skill_never_collects_credentials_in_the_conversation(self):
+        """SKILL.md must send the operator to a local prompt, never ask in chat.
+
+        The setup flow used to have the agent ask for the API key and run
+        `revenium config set key <value>` itself, which put the key in the
+        transcript and in the provider's context.
+        """
+        text = (SKILL / 'SKILL.md').read_text()
+        self.assertNotRegex(text, r'(?i)please provide your revenium')
+        self.assertNotRegex(text, r'revenium config set (key|team-id|tenant-id|owner-id)\b')
+        self.assertIn('do NOT ask the user to type or paste credentials into the conversation', text)
+        self.assertIn('`bash ~/.hermes/skills/revenium/scripts/install.sh` in their own terminal', text)
+        self.assertIn('`hermes plugins config revenium`', text)
+
+    def test_skill_bundle_contains_no_download_commands(self):
+        """Nothing the catalog ships tells Hermes or the operator to fetch code.
+
+        The reviewed bundle is pinned to a commit. A clone of the default branch or
+        a raw download in a shipped script or instruction would run unreviewed code;
+        install guidance outside the bundle (README, docs/) links instead.
+        """
+        pattern = re.compile(r'git clone|raw\.githubusercontent\.com|\bcurl\s|\bwget\s')
+        hits = []
+        for path in SKILL.rglob('*'):
+            if path.is_file() and path.suffix in {'.sh', '.md', '.py', '.yaml', '.json'} \
+                    and '__pycache__' not in path.parts:
+                for n, line in enumerate(path.read_text(errors='replace').splitlines(), 1):
+                    if pattern.search(line):
+                        hits.append(f'{path.relative_to(ROOT)}:{n}: {line.strip()}')
+        self.assertEqual([], hits)
 
     def test_docs_document_multi_profile_operation(self):
         """The docs pin the multi-profile facts that silently cost real time.
@@ -2092,8 +2105,8 @@ exit 0
             ('docs/upgrading.md', 'Do not add `--delete`',
              '--delete removes host-only scripts and stops fleet metering'),
             # the refresh path exists and is documented
-            ('docs/upgrading.md', 'bootstrap.sh --update',
-             'without --update the bootstrap hands off to the OLD installer'),
+            ('docs/upgrading.md', 'git -C ~/hermes-revenium pull',
+             'without a documented refresh the host keeps running the OLD installer'),
             # fleet mode + guardrails
             ('docs/fleet.md', 'skips guardrail creation',
              'fleet mode never prompts, so rules are silently not created'),

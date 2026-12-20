@@ -131,41 +131,21 @@ At the start of any operation, check whether `~/.hermes/state/revenium/config.js
 
 Follow these steps in order. If any step fails, STOP and explain the failure. Do NOT prompt the user for budget details yourself and do NOT write any IDs into `config.json` yourself.
 
-0. **Bootstrap the runtime files if they are missing.** `hermes skills install revenium/hermes-revenium/skills/revenium` ships `SKILL.md` and only the support files named here as bundle-relative paths: `references/bootstrap.sh`, `references/setup.md`, `references/task-classification.md`, `references/job-declaration.md` and `references/troubleshooting.md`. Hermes does not allow `plugins/` in a skill bundle and the command does not ship `scripts/`. If `~/.hermes/skills/revenium/scripts/install.sh` does not exist, run the bootstrap. It clones the repo, installs `scripts/` and `plugins/`, then hands off to the installer:
-   ```
-   bash ~/.hermes/skills/revenium/references/bootstrap.sh
-   ```
-   If `references/bootstrap.sh` did not come down either, clone and install directly (this works from a bare host):
-   ```
-   git clone --depth 1 https://github.com/revenium/hermes-revenium.git /tmp/hermes-revenium \
-     && bash /tmp/hermes-revenium/install.sh
-   ```
-   If `scripts/` is already present, the bootstrap skips the fetch. Pass `--update` to replace an existing install with the latest version; host-only scripts are preserved.
+0. **Confirm the runtime shipped with this skill.** If the `revenium` plugin from the Hermes plugin catalog is enabled in this profile (`hermes revenium status` answers), do not run this flow. The plugin keeps its credentials in its own settings, which the user sets with `hermes plugins config revenium`; the API key is a secret setting there. Budget rules come from `hermes revenium budgets`. Otherwise check that `~/.hermes/skills/revenium/scripts/install.sh` exists. If it does, the user can run `bash ~/.hermes/skills/revenium/references/bootstrap.sh`, which hands off to that bundled installer. If it does not, this copy came from `hermes skills install`, which ships only `SKILL.md` and the support files named here as bundle-relative paths: `references/bootstrap.sh`, `references/setup.md`, `references/task-classification.md`, `references/job-declaration.md` and `references/troubleshooting.md`. Tell the user to install the plugin from the catalog or follow the repository's skill installation guide, then STOP. Do NOT clone, download or update the skill yourself; the bootstrap never downloads anything either.
 
-   `install.sh` performs the setup below: credentials, plugin, hooks, guardrails, cron and restart. For multiple profiles, add `--all-profiles` or `--profile <name>`. You can also run the steps manually.
+   `install.sh` performs the setup below in the user's own terminal: consent, credentials, plugin, hooks, guardrails, cron and restart. For multiple profiles, add `--all-profiles` or `--profile <name>`.
 
 1. **Verify the Revenium CLI is configured.** Run:
    ```
    revenium config show
    ```
-   Check that **all four** of these are non-empty: **API Key**, **Team ID**, **Tenant ID**, **Owner ID**. If all four are set, skip to step 3. If the CLI is not on PATH, tell the user to install it (`brew install revenium/tap/revenium` on macOS) and STOP.
+   Check that **all four** of these are non-empty: **API Key**, **Team ID**, **Tenant ID**, **Owner ID**. Report only whether each is set. Never repeat a credential value in the conversation. If all four are set, skip to step 3. If the CLI is not on PATH, tell the user to install it (`brew install revenium/tap/revenium` on macOS) and STOP.
 
    > Do NOT gate solely on the API Key. `revenium jobs create` requires a Team ID. Without `team-id`, completion metering works, but each agentic-job create returns HTTP 400 `"Missing request parameter: teamId"` and job outcomes remain deferred. All four values must be present.
 
-2. **If any of the four are missing:** collect the missing values from the user (skip any that `revenium config show` already reported as set):
-   - **API Key**: "Please provide your Revenium API key."
-   - **Team ID**: "Please provide your Revenium Team ID."
-   - **Tenant ID**: "Please provide your Revenium Tenant ID."
-   - **User ID** (owner id): "Please provide your Revenium User ID."
+2. **If any of the four are missing:** do NOT ask the user to type or paste credentials into the conversation, and if they paste an API key anyway, do not repeat it, store it or pass it to a command; tell them to rotate it in Revenium. The user sets credentials outside the chat: they run `bash ~/.hermes/skills/revenium/scripts/install.sh` in their own terminal, which prompts for the API key, Team ID, Tenant ID and User ID locally and saves them in the revenium CLI's configuration.
 
-   Then run `revenium config set ...` for each missing value:
-   ```
-   revenium config set key API_KEY
-   revenium config set team-id TEAM_ID
-   revenium config set tenant-id TENANT_ID
-   revenium config set owner-id USER_ID
-   ```
-   Then re-run `revenium config show` and confirm **all four** are now non-empty. If any is still empty, STOP and tell the user to run `/revenium` when ready.
+   STOP and tell the user to run `/revenium` again when that is done. When they do, re-run `revenium config show` and confirm **all four** are now non-empty before continuing.
 
 3. **Run the setup script:**
    ```

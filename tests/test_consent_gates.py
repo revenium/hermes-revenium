@@ -393,7 +393,7 @@ class InstallerConsentTests(ScriptHarness):
         self.assertEqual("# the previously installed version\n", (installed / "scripts" / "cron.sh").read_text())
         self.assertEqual([], self.cli_calls())
 
-    def test_bootstrap_refuses_without_consent_and_leaves_the_installed_skill(self):
+    def test_bootstrap_without_a_runtime_records_nothing_and_leaves_the_installed_skill(self):
         repo = self.tmp / "repo"
         shutil.copytree(SKILL, repo / "skills" / "revenium", ignore=shutil.ignore_patterns("__pycache__"))
         git = ["git", "-c", "user.email=t@example.invalid", "-c", "user.name=t", "-c", "init.defaultBranch=main"]
@@ -407,11 +407,13 @@ class InstallerConsentTests(ScriptHarness):
         result = subprocess.run(["bash", str(installed / "references" / "bootstrap.sh"), "--non-interactive"],
                                 capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120,
                                 env=self.env(REVENIUM_SKILL_REPO=str(repo)))
-        self.assertNotEqual(0, result.returncode)
-        self.assertIn("consent is not recorded", result.stderr)
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn("Nothing was downloaded or changed", result.stderr)
         self.assertEqual("# old\n", (installed / "scripts" / "cron.sh").read_text())
         self.assertEqual(["cron.sh"], sorted(p.name for p in (installed / "scripts").iterdir()))
         self.assertFalse((installed / "plugins").exists())
+        self.assertFalse((self.state / "consent.json").exists())
+        self.assertEqual([], self.cli_calls())
 
 
 class PluginGovernedConsentTests(ScriptHarness):

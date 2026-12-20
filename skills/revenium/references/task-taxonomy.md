@@ -2,7 +2,7 @@
 
 ## What this is
 
-`common.sh` sets `${TAXONOMY_FILE}` to `~/.hermes/state/revenium/task-taxonomy.json` by default. Both the repository installer (`install.sh`) and the skill installer (`references/bootstrap.sh` followed by `scripts/install.sh`) copy `skills/revenium/task-taxonomy.json` only if the live file is missing.
+`common.sh` sets `${TAXONOMY_FILE}` to `~/.hermes/state/revenium/task-taxonomy.json` by default. Both the repository installer (`install.sh`) and the bundled installer (`scripts/install.sh`, which `references/bootstrap.sh` hands off to) copy `skills/revenium/task-taxonomy.json` only if the live file is missing.
 
 The classifier reads recent labels first. Reuse a label only for the same specific work.
 

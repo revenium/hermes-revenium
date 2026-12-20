@@ -61,10 +61,10 @@ PLUGIN_DEST="${PLUGIN_DEST_DIR}/${PLUGIN_NAME}"
 
 if [[ ! -d "${PLUGIN_SRC}" ]]; then
   echo "ERROR: plugin source missing at ${PLUGIN_SRC}" >&2
-  echo "  'hermes skills install' fetches only SKILL.md + references/ — not plugins/" >&2
-  echo "  or scripts/. Run the bootstrap to fetch them, then re-run setup:" >&2
-  echo "    bash ${SKILL_DIR}/references/bootstrap.sh" >&2
-  echo "  (or: git clone --depth 1 https://github.com/revenium/hermes-revenium.git /tmp/hr && bash /tmp/hr/install.sh)" >&2
+  echo "  'hermes skills install' ships only SKILL.md + references/, not plugins/ or" >&2
+  echo "  scripts/. Install the revenium plugin from the Hermes plugin catalog, or install" >&2
+  echo "  the skill from a checkout of the repository:" >&2
+  echo "    https://github.com/revenium/hermes-revenium/blob/main/README.md#skill-installation" >&2
   exit 1
 fi
 

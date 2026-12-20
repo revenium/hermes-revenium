@@ -40,7 +40,7 @@ if (( ${#missing[@]} > 0 )); then
         echo "    Linux:          see https://github.com/revenium/revenium-cli/releases for the binary," >&2
         echo "                    or 'brew install revenium/tap/revenium' under Linuxbrew." >&2
         echo "    After install:  run 'revenium config show' and confirm the API key is non-empty;" >&2
-        echo "                    if blank, follow the four 'revenium config set' calls in SKILL.md Setup Flow step 2." >&2
+        echo "                    if blank, re-run this installer; it prompts for the credentials." >&2
         ;;
       sqlite3)
         echo "  sqlite3:" >&2

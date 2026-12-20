@@ -163,16 +163,14 @@ class TaxonomySeedingTests(unittest.TestCase):
                 self.assertIn('seed_dest', mkdirs,
                               'bundled install.sh must mkdir per destination inside the loop')
 
-    def test_bootstrap_copies_all_three_seeds_into_the_skill_dir(self):
-        """references/bootstrap.sh is the tap-install path: its seed loop must
-        name every seed the bundled installer later copies into the state dir,
-        or a tap install never gets the learned role card's seed."""
-        text = (ROOT / 'skills' / 'revenium' / 'references' / 'bootstrap.sh').read_text()
-        m = re.search(r'for seed in ([^;]+); do', text)
-        self.assertIsNotNone(m, 'bootstrap.sh seed loop moved')
-        seeds = m.group(1).split()
+    def test_seeds_reach_a_skill_install_through_the_root_installer_copy(self):
+        """bootstrap.sh no longer copies seeds from a clone, so the root installer's
+        whole-bundle copy is the only way a skill install gets them: every seed must
+        sit in the bundle it copies."""
+        text = (ROOT / 'install.sh').read_text()
+        self.assertIn('cp -R "${REPO_ROOT}/skills/revenium" "${TARGET_DIR}"', text)
         for name in ('task-taxonomy.json', 'job-taxonomy.json', 'role-taxonomy.json'):
-            self.assertIn(name, seeds)
+            self.assertTrue((ROOT / 'skills' / 'revenium' / name).is_file(), name)
 
     def test_bundled_seed_block_tolerates_a_missing_seed(self):
         """A skill dir without seeds must warn and continue, not abort the install."""

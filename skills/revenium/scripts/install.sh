@@ -59,7 +59,7 @@
 #   --force-installer  Take consent back from the revenium plugin settings
 #                      (consent.sh refuses to change a plugin-managed record).
 #   --consent-only     Record consent for every target profile, then exit.
-#                      bootstrap.sh runs this before it replaces any script.
+#                      The root install.sh runs this before it replaces any script.
 #   --help             Show this help and exit.
 
 set -uo pipefail

@@ -2,7 +2,7 @@
 
 [← Documentation index](README.md)
 
-For a skill install, use `bootstrap.sh --update`. `hermes skills install` alone refreshes the skill and references but leaves the old runtime in place. Check that `HERMES_HOME` is unset or points to `~/.hermes` before updating the default profile.
+For a skill install, update your checkout and rerun `install.sh`. `hermes skills install` alone refreshes the skill and references but leaves the old runtime in place, and `bootstrap.sh` no longer downloads updates. Check that `HERMES_HOME` is unset or points to `~/.hermes` before updating the default profile.
 
 **Check auxiliary usage before upgrading an autonomous agent near its limit.** With an empty ledger, the first report includes accumulated calls. Later reports include only new usage. To opt out, set `REVENIUM_AUX_METERING=disabled` before upgrading. See [Auxiliary usage migration](migration-auxiliary-usage.md).
 
@@ -16,7 +16,7 @@ The installer keeps existing answers and asks about missing [permissions](privac
 bash install.sh --non-interactive --grant all --deny attributeSubscribers,estimateJobValue
 ```
 
-The current repository installer and bootstrap check consent before replacing the skill. Older bootstraps and `rsync` copy files first. If setup stops for missing consent, reporting and enforcement can stop. Check the log for `consent:`. To record the same answers for the default profile:
+The current repository installer checks consent before replacing the skill. Older bootstraps and `rsync` copy files first. If setup stops for missing consent, reporting and enforcement can stop. Check the log for `consent:`. To record the same answers for the default profile:
 
 ```bash
 bash ~/.hermes/skills/revenium/scripts/consent.sh ensure --grant all --deny attributeSubscribers,estimateJobValue
@@ -58,20 +58,16 @@ To switch back, rerun `install.sh` with `--force-installer`. To transfer only co
 
 ## Update the skill
 
-Choose one command. Without `--update`, the bootstrap runs the old installer if `scripts/` exists. With it, the bootstrap refreshes the runtime, preserves host-only files and passes other flags to `install.sh`.
+Update your checkout, then choose one command. `install.sh` replaces the skill directory, so back up host-only scripts outside `~/.hermes/skills/` first. Other flags pass through to the bundled installer.
 
 ```bash
-bash ~/.hermes/skills/revenium/references/bootstrap.sh --update                  # default profile
-bash ~/.hermes/skills/revenium/references/bootstrap.sh --update --profile ent    # one profile
-bash ~/.hermes/skills/revenium/references/bootstrap.sh --update --all-profiles   # whole fleet
+git -C ~/hermes-revenium pull
+bash ~/hermes-revenium/install.sh                  # default profile
+bash ~/hermes-revenium/install.sh --profile ent    # one profile
+bash ~/hermes-revenium/install.sh --all-profiles   # whole fleet
 ```
 
-A `bootstrap.sh` predating `--update` rejects the flag. Refresh that one file first:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/revenium/hermes-revenium/main/skills/revenium/references/bootstrap.sh \
-  -o ~/.hermes/skills/revenium/references/bootstrap.sh
-```
+`bootstrap.sh --update` now exits with an error instead of downloading. A plugin install updates through the Hermes plugin catalog.
 
 ### From a checkout or over SSH
 

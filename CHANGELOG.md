@@ -9,6 +9,18 @@ this repository.
 
 ## [Unreleased]
 
+### Changed
+
+- `references/bootstrap.sh` no longer downloads anything. It runs the installer that shipped
+  with the skill, and if `scripts/` or `plugins/` is missing it says how to get a complete
+  copy and exits. `--update` now exits with an error. Install or update a skill install
+  from a checkout with `install.sh`; a plugin install updates through the Hermes plugin
+  catalog. A skill that fetched code from the default branch at setup time ran code that
+  was never reviewed at the pinned commit.
+- The skill no longer asks for Revenium credentials in the conversation. When any is
+  missing it tells you to run `scripts/install.sh` in your own terminal, which prompts for
+  them locally. In the plugin, credentials stay in `hermes plugins config revenium`.
+
 ### Fixed
 
 - Completions on OpenAI, Azure OpenAI, xAI and Groq models now send an input that includes

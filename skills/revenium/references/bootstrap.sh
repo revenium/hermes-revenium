@@ -1,28 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# bootstrap.sh — BUG-5 fix: fetch the parts of the skill that
-# `hermes skills install` does NOT ship.
+# bootstrap.sh — hand off to the installer that shipped with this skill.
 #
-# `hermes skills install revenium/hermes-revenium/skills/revenium` fetches only
-# SKILL.md + references/ — it does NOT include scripts/ or plugins/. So the
-# documented setup step (`bash ~/.hermes/skills/revenium/scripts/install.sh`)
-# fails on a clean skills-install because scripts/ and plugins/ are absent.
+# `hermes skills install revenium/hermes-revenium/skills/revenium` ships only
+# SKILL.md and the references SKILL.md names, never scripts/ or plugins/. This
+# script used to fill that gap by cloning the repository's default branch. It no
+# longer downloads anything: a skill that fetches code from a moving branch at
+# setup time runs code nobody reviewed at the commit the user installed, which
+# defeats the Hermes plugin catalog's commit pin. A catalog install already
+# carries scripts/ and plugins/, so it never needed the fetch.
 #
-# This script lives in references/ (which IS fetched), self-locates the installed
-# skill dir, clones the repo, populates scripts/ + plugins/ (+ the taxonomy
-# seeds) into it, and then hands off to scripts/install.sh. All flags pass
-# through. Idempotent: if scripts/ and plugins/ are already present it skips
-# straight to install.sh.
+# So this script runs the bundled installer when the bundle is complete, and
+# otherwise stops and says how to get a complete copy. All flags pass through to
+# scripts/install.sh.
 #
-# Standalone alternative (no skill installed yet):
-#   git clone --depth 1 https://github.com/revenium/hermes-revenium.git /tmp/hr \
-#     && bash /tmp/hr/install.sh
-#
-# This is intentionally NOT sourcing scripts/common.sh — it runs BEFORE scripts/
-# exists on the host.
+# This is intentionally NOT sourcing scripts/common.sh: scripts/ may be absent.
 
-REPO="${REVENIUM_SKILL_REPO:-https://github.com/revenium/hermes-revenium.git}"
-REF="${REVENIUM_SKILL_REF:-main}"
+INSTALL_DOCS="https://github.com/revenium/hermes-revenium/blob/main/README.md#skill-installation"
 
 # Resolve the installed skill dir: parent of this references/ dir, or the default.
 if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
@@ -30,80 +24,25 @@ if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
 else
   DEST="${HERMES_SKILL_DIR:-${HERMES_HOME:-${HOME}/.hermes}/skills/revenium}"
 fi
-mkdir -p "${DEST}"
 
-echo "▸ Revenium skill bootstrap → ${DEST}"
-
-# --update / --refresh re-fetches even when the tree is already populated.
-# Without it, the presence check below is a permanent latch: a host installed
-# once keeps running whatever scripts/ it got that day, and every later
-# `hermes skills install` + bootstrap silently hands off to the OLD installer.
-# Nothing errors, so a stale host is indistinguishable from a current one.
-FORCE_FETCH=false
-PASSTHRU=()
 for arg in "$@"; do
   case "${arg}" in
-    --update|--refresh) FORCE_FETCH=true ;;
-    *) PASSTHRU+=("${arg}") ;;
+    --update|--refresh)
+      echo "ERROR: bootstrap.sh no longer downloads updates." >&2
+      echo "  Update the plugin through the Hermes plugin catalog, or update a skill" >&2
+      echo "  install from a checkout of the repository: ${INSTALL_DOCS}" >&2
+      exit 2 ;;
   esac
 done
-set -- ${PASSTHRU+"${PASSTHRU[@]}"}
 
-need_fetch="${FORCE_FETCH}"
-[[ -f "${DEST}/scripts/install.sh" ]] || need_fetch=true
-[[ -d "${DEST}/plugins/revenium-classifier" ]] || need_fetch=true
-
-if ${need_fetch}; then
-  if ! command -v git >/dev/null 2>&1; then
-    echo "ERROR: git is required to fetch scripts/ and plugins/." >&2
-    echo "  Install git, or clone the repo manually and run install.sh:" >&2
-    echo "    git clone --depth 1 ${REPO} /tmp/hermes-revenium && bash /tmp/hermes-revenium/install.sh" >&2
-    exit 1
-  fi
-  tmp="$(mktemp -d)"
-  trap 'rm -rf "${tmp}"' EXIT
-  echo "  Cloning ${REPO} (${REF}) …"
-  # First attempt is silenced: failing because ${REF} is not a branch/tag is the
-  # routine fallback path, not an error worth showing. The fallback clone's stderr
-  # IS surfaced — if that one fails too, its message (auth, 404, network, TLS) is
-  # the only diagnostic the user gets.
-  git clone --depth 1 --branch "${REF}" "${REPO}" "${tmp}" >/dev/null 2>&1 \
-    || git clone --depth 1 "${REPO}" "${tmp}" \
-    || { echo "ERROR: git clone failed for ${REPO}" >&2; exit 1; }
-
-  src="${tmp}/skills/revenium"
-  [[ -d "${src}/scripts" && -d "${src}/plugins" ]] \
-    || { echo "ERROR: cloned repo missing scripts/ or plugins/ at ${src}" >&2; exit 1; }
-
-  # Record consent with the fetched installer before copying, so a refusal or
-  # a non-interactive run without --grant/--deny leaves the old scripts running.
-  if ! bash "${src}/scripts/install.sh" --consent-only "$@"; then
-    echo "ERROR: consent is not recorded. The installed skill was not changed." >&2
-    exit 1
-  fi
-
-  # Copy in. references/ + SKILL.md are already present from
-  # `hermes skills install`; only scripts/ and plugins/ are added here.
-  #
-  # cp -R over the existing dirs rather than rm -rf + copy: operators keep
-  # host-only scripts alongside the shipped ones (a fleet cron wrapper, for
-  # instance) that exist in no clone, and blowing the directory away to
-  # "refresh" it silently deletes them — taking the fleet's metering with it.
-  # Overlaying updates every shipped file and leaves anything else untouched.
-  mkdir -p "${DEST}/scripts" "${DEST}/plugins"
-  cp -R "${src}/scripts/." "${DEST}/scripts/"
-  cp -R "${src}/plugins/." "${DEST}/plugins/"
-  for seed in task-taxonomy.json job-taxonomy.json role-taxonomy.json; do
-    [[ -f "${src}/${seed}" ]] && cp -f "${src}/${seed}" "${DEST}/${seed}"
-  done
-  # Drop any __pycache__ carried by cp -R so a stale .pyc can't shadow source.
-  find "${DEST}" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
-  chmod +x "${DEST}/scripts/"*.sh 2>/dev/null || true
-  echo "  ✓ Populated scripts/ and plugins/ (host-only files preserved)"
-else
-  echo "  ✓ scripts/ and plugins/ already present — skipping fetch."
-  echo "    (re-run with --update to pull the latest from ${REPO})"
+if [[ ! -f "${DEST}/scripts/install.sh" || ! -d "${DEST}/plugins/revenium-classifier" ]]; then
+  echo "ERROR: ${DEST} has no scripts/ or plugins/, so there is nothing to install." >&2
+  echo "  'hermes skills install' ships only SKILL.md and references/. Install the" >&2
+  echo "  revenium plugin from the Hermes plugin catalog, or install the skill from" >&2
+  echo "  a checkout of the repository: ${INSTALL_DOCS}" >&2
+  echo "  Nothing was downloaded or changed." >&2
+  exit 1
 fi
 
-echo "▸ Handing off to scripts/install.sh"
+echo "▸ Handing off to ${DEST}/scripts/install.sh"
 exec bash "${DEST}/scripts/install.sh" "$@"

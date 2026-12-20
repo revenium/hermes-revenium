@@ -53,11 +53,11 @@ You'll need [Hermes Agent](https://hermes-agent.nousresearch.com/docs/), Git, Ba
 
 These commands target the default profile. Run both in the same shell with `HERMES_HOME` unset or set to `"$HOME/.hermes"`. Otherwise the default installer can replace a named profile's plugin. For [multiple profiles](docs/fleet.md), pass `--profile <name>` for each or `--all-profiles` to the second command.
 
-The first command installs the skill. The second downloads the runtime from GitHub and starts interactive setup, including consent. Review [what leaves the host](#what-leaves-the-host) before you run it. The installer configures credentials and budget rules, installs the classifier and shell hooks, schedules a worker every minute and attempts to restart the gateway. If you specify an API URL, include `/profitstream`. Without a terminal, pass your answers with `--grant` and `--deny` ([installation](docs/installation.md#set-up-guardrails-cron-and-hooks)).
+The first command downloads the repository. The second copies the skill into `~/.hermes/skills/revenium/` and starts interactive setup, including consent. Review [what leaves the host](#what-leaves-the-host) before you run it. The installer configures credentials and budget rules, installs the classifier and shell hooks, schedules a worker every minute and attempts to restart the gateway. If you specify an API URL, include `/profitstream`. Without a terminal, pass your answers with `--grant` and `--deny` ([installation](docs/installation.md#set-up-guardrails-cron-and-hooks)).
 
 ```bash
-hermes skills install revenium/hermes-revenium/skills/revenium
-bash ~/.hermes/skills/revenium/references/bootstrap.sh
+git clone --depth 1 https://github.com/revenium/hermes-revenium.git ~/hermes-revenium
+bash ~/hermes-revenium/install.sh
 ```
 
 Append `--shadow-mode` to the second command to create rules that report usage without blocking calls. If setup reports that it reused a rule, check that rule's settings separately.

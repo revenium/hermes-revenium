@@ -13,18 +13,13 @@ On macOS or Linux, put Git, Bash, Python 3, `sqlite3`, Hermes Agent and the Reve
 Run both commands in the same shell with `HERMES_HOME` unset or set to `"$HOME/.hermes"`. Otherwise the default installer can replace a named profile's plugin. For [multiple profiles](fleet.md), add `--profile <name>` for each or `--all-profiles` to the second command. Review all shell hooks first. Fleet setup enables automatic approval for the entire profile and skips rule creation unless you supply both budget flags.
 
 ```bash
-hermes skills install revenium/hermes-revenium/skills/revenium
-bash ~/.hermes/skills/revenium/references/bootstrap.sh
+git clone --depth 1 https://github.com/revenium/hermes-revenium.git ~/hermes-revenium
+bash ~/hermes-revenium/install.sh
 ```
 
-Hermes installs the skill. The bootstrap downloads the runtime from GitHub and runs `install.sh`. For the default profile, it prompts for consent and credentials, configures budget rules, installs the classifier and shell hooks, schedules cron and tries to restart the gateway. Pass [installer flags](#set-up-guardrails-cron-and-hooks) to the bootstrap. For an existing install, see [Upgrading](upgrading.md).
+The installer copies the skill into `~/.hermes/skills/revenium/` and runs the bundled `scripts/install.sh`. For the default profile, it prompts in your terminal for consent and credentials, configures budget rules, installs the classifier and shell hooks, schedules cron and tries to restart the gateway. Pass [installer flags](#set-up-guardrails-cron-and-hooks) to the second command. It replaces the skill directory, so back up host-only scripts outside `~/.hermes/skills/` first. For an existing install, see [Upgrading](upgrading.md).
 
-If the bootstrap is missing, run the repository installer instead. It replaces the skill directory, so back up host-only scripts outside `~/.hermes/skills/` first.
-
-```bash
-git clone --depth 1 https://github.com/revenium/hermes-revenium.git /tmp/hermes-revenium
-bash /tmp/hermes-revenium/install.sh
-```
+`hermes skills install` ships only `SKILL.md` and its references, not the runtime. Its `references/bootstrap.sh` runs an installer that is already present and never downloads one.
 
 ### What the security scanner reports
 
@@ -32,7 +27,7 @@ On 2026-08-21, `skills-guard-v1` rated the skill `SAFE` without `--force`. The t
 
 ## Set up guardrails, cron and hooks
 
-The bootstrap runs setup for you. If the restart fails, restart the process serving the profile. With existing `ruleIds`, the installer skips budget setup.
+The installer runs setup for you. If the restart fails, restart the process serving the profile. With existing `ruleIds`, the installer skips budget setup.
 
 | Flag | Effect |
 |---|---|
