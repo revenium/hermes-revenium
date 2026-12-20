@@ -16,14 +16,12 @@ Cause: `hermes skills install` ships `SKILL.md` plus only the support files
 `SKILL.md` names as bundle-relative paths, from an allowlist of directories that
 excludes `plugins/` entirely. It never ships `scripts/` or `plugins/`.
 
-Run the bootstrap. It clones the repo, adds the missing directories and
-hands off to the installer:
+`references/bootstrap.sh` no longer downloads the missing directories. Clone
+the repository and run its installer:
 
 ```sh
-bash ~/.hermes/skills/revenium/references/bootstrap.sh
-# or, if bootstrap.sh didn't come down either:
-git clone --depth 1 https://github.com/revenium/hermes-revenium.git /tmp/hermes-revenium \
-  && bash /tmp/hermes-revenium/install.sh
+git clone --depth 1 https://github.com/revenium/hermes-revenium.git ~/hermes-revenium
+bash ~/hermes-revenium/install.sh
 ```
 
 ---

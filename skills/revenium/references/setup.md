@@ -13,7 +13,7 @@ For the `revenium` plugin, use `hermes revenium status` and `hermes revenium bud
    python3 --version
    ```
 
-2. Check API Key, Team ID, Tenant ID and Owner ID. A key alone can meter completions while `jobs create` fails for lack of a Team ID. See step 2 of the `SKILL.md` Setup Flow for the four `revenium config set` commands. Keep credentials out of shared output.
+2. Check API Key, Team ID, Tenant ID and Owner ID. A key alone can meter completions while `jobs create` fails for lack of a Team ID. If any is missing, run `bash ~/.hermes/skills/revenium/scripts/install.sh` in your own terminal; it prompts for them locally. Never paste credentials into a chat and keep them out of shared output.
 
    The installer runs `bash ~/.hermes/skills/revenium/scripts/consent.sh ensure` before setup. For a manual installation, run it now. Decide separately whether to collect usage, classify tasks, report to Revenium, identify subscribers, enforce budgets and estimate job value. The default classifier and evaluator can send session excerpts to your model provider even if you decline reporting.
 
@@ -227,7 +227,7 @@ With `classifyTasks` consent, `post_llm_call`, `on_session_finalize` and `on_ses
 
 For subagents, the plugin follows `state.db.sessions.parent_session_id` and uses the root's latest `task_type` if available. Otherwise it can classify the subagent's task separately. Only the root gets automatic job inference. When budget enforcement is active and `guardrail-status.json` shows `halted`, the plugin skips model calls and uses `unclassified` for a new task that would need one.
 
-The skill installer places `revenium-classifier` in `~/.hermes/plugins/revenium-classifier/` and adds it to `plugins.enabled`. `hermes skills install` alone does not include the runtime. Run `bash ~/.hermes/skills/revenium/references/bootstrap.sh` to install it. The `revenium` plugin loads the bundled classifier directly and defers to an enabled `revenium-classifier` if both exist.
+The skill installer places `revenium-classifier` in `~/.hermes/plugins/revenium-classifier/` and adds it to `plugins.enabled`. `hermes skills install` alone does not include the runtime, and `references/bootstrap.sh` does not download it. Install the skill from a checkout of the repository instead. The `revenium` plugin loads the bundled classifier directly and defers to an enabled `revenium-classifier` if both exist.
 
 Restart the process serving the profile after installation or an update. For a gateway, run `hermes gateway restart`. For a desktop-managed server, quit and reopen the app.
 

@@ -41,24 +41,18 @@ will prompt for it (or take `REVENIUM_*` env vars with `--non-interactive`).
 
 ## Install
 
-### 1. Bootstrap (only needed after `hermes skills install`)
+### 1. Get the runtime
 
 `hermes skills install` ships `SKILL.md` plus only the support files `SKILL.md`
 names as bundle-relative paths, not `scripts/` and never `plugins/`, which
-Hermes disallows in a skill bundle. If `~/.hermes/skills/revenium/scripts/install.sh`
-does not exist yet, fetch the missing pieces:
+Hermes disallows in a skill bundle. `references/bootstrap.sh` no longer
+downloads them. If `~/.hermes/skills/revenium/scripts/install.sh` does not exist,
+have the operator clone the repository and run its installer in their own
+terminal (fleet and credential flags pass straight through):
 
 ```sh
-bash ~/.hermes/skills/revenium/references/bootstrap.sh          # single host
-# add fleet/creds flags — they pass straight through to install.sh:
-bash ~/.hermes/skills/revenium/references/bootstrap.sh --all-profiles
-```
-
-If `references/bootstrap.sh` didn't come down either, clone and install directly:
-
-```sh
-git clone --depth 1 https://github.com/revenium/hermes-revenium.git /tmp/hermes-revenium \
-  && bash /tmp/hermes-revenium/install.sh
+git clone --depth 1 https://github.com/revenium/hermes-revenium.git ~/hermes-revenium
+bash ~/hermes-revenium/install.sh            # or: --all-profiles
 ```
 
 ### 2. Run the installer
