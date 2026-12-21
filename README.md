@@ -68,6 +68,10 @@ Append `--shadow-mode` to the second command to create rules that report usage w
 
 ## What happens at the budget limit?
 
+This Hermes agent spent $9.32 across its jobs for the day. The warning threshold is $16. In shadow mode, Revenium records when the agent crosses the $20 limit and lets it keep working.
+
+![Hermes Daily Budget in shadow mode with $10.68 remaining](assets/hermes-budget.png)
+
 Run this from a checkout with Bash and Python 3. It exercises the actual `pre_tool_call` hook with two temporary snapshots and prints only the `action` field. It doesn't install anything or contact Revenium.
 
 ```bash
@@ -82,6 +86,14 @@ halted=true  {"action": "block"}
 With budget enforcement enabled in autonomous mode, the worker sets `halted` when an enforcing rule blocks. The tool hook checks the last snapshot. The model hook adds a halt instruction to the model's context. Neither interrupts a request in flight. Spend can exceed the limit between checks. If the snapshot is missing or unreadable, the tool hook allows the call.
 
 ## Reading a job
+
+The Tasks view counts 158 runs for the day. Only 42 had a task type, so the 100% completion rate applies to those 42 runs.
+
+![Revenium reports $24.19 in spend and 11 task types for Dec 20 to Dec 21](assets/task-overview.png)
+
+To see what one brief cost, open its task type. In this case, Revenium attributed five transactions to a single trace for a competitive brief. They cost $1.46 in total.
+
+![Competitive brief for Revenium showing one trace with 20.5K tokens](assets/competitive-brief.png)
 
 The classifier infers where a job starts and ends. The reporter links model calls with `--agentic-job-id` and tool events with `--workflow-id` when it can. [Some calls remain unattributed](docs/records/job-completion-attribution.md). Tool events include the name, duration, success status and any reported error.
 
