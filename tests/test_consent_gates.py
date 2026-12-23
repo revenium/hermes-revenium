@@ -489,7 +489,9 @@ class ClearHaltPathTests(ScriptHarness):
     def test_the_halt_notification_names_the_real_script_on_a_plugin_install(self):
         copy = self.copy_skill_to(self.home / "plugins" / "revenium")
         hermes_log = self.tmp / "hermes-calls.log"
-        (self.bin / "hermes").write_text(f'#!/bin/bash\nprintf \'%s\\n\' "$*" >> "{hermes_log}"\nexit 0\n')
+        # hermes send reads the message from stdin, so the fake records it too.
+        (self.bin / "hermes").write_text(
+            f'#!/bin/bash\nprintf \'%s\\n\' "$*" >> "{hermes_log}"\ncat >> "{hermes_log}"\nexit 0\n')
         (self.bin / "hermes").chmod(0o755)
         enforcement = json.dumps({"rules": [{
             "ruleId": 42, "name": "Engineering Budget", "metricType": "TOTAL_COST", "periodType": "MONTHLY",
@@ -514,6 +516,8 @@ class ClearHaltPathTests(ScriptHarness):
                                 text=True, env=self.env(), timeout=120)
         self.assertEqual(0, result.returncode, result.stderr)
         sent = hermes_log.read_text()
+        # Delivered as written, without a model turn, with the text on stdin.
+        self.assertEqual("send --to slack:ops --file - --quiet", sent.splitlines()[0])
         self.assertIn(f"To resume: bash {copy}/scripts/clear-halt.sh", sent)
         self.assertNotIn("~/.hermes/skills/revenium", sent)
 

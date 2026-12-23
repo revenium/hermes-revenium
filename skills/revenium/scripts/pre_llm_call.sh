@@ -71,11 +71,11 @@ except Exception:
   if [[ -n "${WARN_INFO}" ]]; then
     # Resolve session_id for rate-limit sentinel (mirrors pre_tool_call.sh:51-64 pattern).
     # Pitfall 4: session_id is often empty in the hook payload; scan newest non-cron session file.
-    # REVENIUM_HOOK_PAYLOAD passes the payload through the ENVIRONMENT rather than
-    # interpolating it into the quoted heredoc. pre_tool_call.sh interpolates
-    # ('''${payload}'''), which a payload carrying a quote or a triple-quote can
-    # break; the env route cannot be broken by payload content at all.
-    SESSION_ID=$(HERMES_HOME="${HERMES_HOME}" REVENIUM_HOOK_PAYLOAD="${payload}" python3 -c "
+    # The payload reaches python on fd 3 (a here-string). Interpolated into the
+    # quoted program, a quote or triple-quote in it could break the code; in an
+    # argument or the environment it hits the size limit a long conversation
+    # can exceed, and an argument is visible to other users. See post_tool_call.sh.
+    SESSION_ID=$(HERMES_HOME="${HERMES_HOME}" python3 -c "
 import json, os
 # The sentinel that rate-limits this warn is keyed on (session, rule), so an
 # UNRESOLVABLE session must still yield a STABLE key. It used to return
@@ -91,7 +91,8 @@ UNRESOLVED_SID = 'unresolved-session'
 # the sessions dir (which picks the newest file, not necessarily THIS session)
 # when the payload carries no usable id.
 try:
-    _sid = (json.loads(os.environ.get('REVENIUM_HOOK_PAYLOAD') or '{}') or {}).get('session_id') or ''
+    with os.fdopen(3, encoding='utf-8', errors='replace') as _fh:
+        _sid = (json.loads(_fh.read() or '{}') or {}).get('session_id') or ''
     if _sid and '/' not in _sid and '..' not in _sid:
         print(_sid)
         raise SystemExit(0)
@@ -117,7 +118,7 @@ try:
         print(UNRESOLVED_SID)
 except Exception:
     print(UNRESOLVED_SID)
-" 2>/dev/null || echo "unresolved-session")
+" 3<<<"${payload}" 2>/dev/null || echo "unresolved-session")
     # The id becomes part of a flag-file path; the same CR-01 shape
     # post_tool_call.sh enforces keeps a "/" or ".." out of it.
     [[ "${SESSION_ID}" =~ ^[A-Za-z0-9_-]{1,128}$ ]] || SESSION_ID="unresolved-session"

@@ -532,11 +532,11 @@ except Exception:
   echo "EVENT_TS=${EVENT_TS}"
   echo "EVENT_SUMMARY=${EVENT_SUMMARY}"
 
-  # (K) Operator halt notification via Hermes messaging toolset (D-01 halt string template).
+  # (K) Operator halt notification through hermes send (D-01 halt string template).
   MSG="Guardrail halt active — rule '${HALTED_RULE_NAME}' (${HALTED_METRIC_TYPE}, ${HALTED_WINDOW_TYPE}) at ${HALTED_CURRENT_VALUE} of ${HALTED_HARD_LIMIT} hard-limit. To resume: bash ${CLEAR_HALT_HINT} | Event: [${EVENT_TS}] ${EVENT_SUMMARY}"
   if [[ -n "${NOTIFY_CHANNEL}" && -n "${NOTIFY_TARGET}" ]]; then
     if command -v hermes >/dev/null 2>&1; then
-      if hermes chat --toolsets messaging -q "Use the send_message tool to send this exact message to ${NOTIFY_CHANNEL}:${NOTIFY_TARGET}: ${MSG}" >/dev/null 2>&1; then
+      if send_operator_notice "${NOTIFY_CHANNEL}" "${NOTIFY_TARGET}" "${MSG}"; then
         info "Halt notification sent via Hermes ${NOTIFY_CHANNEL}"
       else
         warn "Failed to send halt notification via Hermes ${NOTIFY_CHANNEL}"
@@ -551,7 +551,7 @@ fi
 
 # (L) Shadow-mode one-shot notification (quick-260528-gve). For every rule that
 # JUST transitioned into shadow-block this cycle, emit a [shadow]-prefixed
-# message via the same Hermes messaging toolset path (or warn-log if no channel
+# message through the same hermes send path (or warn-log if no channel
 # is configured). Gated on prev guardrail-status.json so re-runs are silent.
 # Bash 3.2 compatible: uses mktemp + tempfile + `while read` (no `<<<` here-strings
 # inside subshells).
@@ -568,7 +568,7 @@ PY
     [[ -z "${SR_NAME}" ]] && continue
     SHADOW_MSG="[shadow] Rule '${SR_NAME}' (${SR_METRIC}, ${SR_WINDOW}) would have halted at ${SR_CV} of ${SR_HL}; shadow mode prevented block."
     if [[ -n "${NOTIFY_CHANNEL}" && -n "${NOTIFY_TARGET}" ]] && command -v hermes >/dev/null 2>&1; then
-      if hermes chat --toolsets messaging -q "Use the send_message tool to send this exact message to ${NOTIFY_CHANNEL}:${NOTIFY_TARGET}: ${SHADOW_MSG}" >/dev/null 2>&1; then
+      if send_operator_notice "${NOTIFY_CHANNEL}" "${NOTIFY_TARGET}" "${SHADOW_MSG}"; then
         info "Shadow notification sent via Hermes ${NOTIFY_CHANNEL}: ${SHADOW_MSG}"
       else
         warn "Failed to send shadow notification via Hermes ${NOTIFY_CHANNEL}: ${SHADOW_MSG}"

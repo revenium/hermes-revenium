@@ -32,6 +32,21 @@ SKILL = ROOT / "skills" / "revenium"
 _PACKAGE_COUNTER = itertools.count()
 
 
+# Secrets a Hermes process typically holds, and what the scripts need. The
+# scripts get an allowlist of the host environment, so none of the first group
+# may reach them or the programs they start.
+HOST_SECRETS = {"OPENAI_API_KEY": "sk-host", "ANTHROPIC_API_KEY": "sk-ant-host",
+                "GITHUB_TOKEN": "ghp-host", "AWS_SECRET_ACCESS_KEY": "aws-host"}
+HOST_NEEDED = {"LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TZ": "UTC", "HTTPS_PROXY": "http://proxy.invalid:3128",
+               "no_proxy": "localhost", "SSL_CERT_FILE": "/etc/ssl/cert.pem",
+               "REVENIUM_CRON_SETTLE_SECONDS": "42"}
+
+
+def assert_allowlisted_env(test, env):
+    test.assertEqual([], sorted(name for name in HOST_SECRETS if name in env))
+    test.assertEqual(HOST_NEEDED, {name: env.get(name) for name in HOST_NEEDED})
+
+
 class FakeLlm:
     def __init__(self, text: str = "code_review") -> None:
         self.text = text
@@ -966,6 +981,11 @@ class BudgetsActionTests(PluginHarness):
         env = runner.calls[0][1]["env"]
         self.assertEqual([], [name for name in ("BASH_ENV", "BASH_FUNC_revenium%%") if name in env])
 
+    def test_budgets_run_the_setup_script_with_only_the_allowlisted_host_environment(self):
+        with mock.patch.dict(os.environ, {**HOST_SECRETS, **HOST_NEEDED}):
+            _, _, runner = self.budgets(hard_limit="50", period="MONTHLY")
+        assert_allowlisted_env(self, runner.calls[0][1]["env"])
+
     def test_a_named_profile_creates_its_rules_under_its_own_agent_name(self):
         work = self.tmp / "profiles" / "work"
         runner = self.Runner()
@@ -1510,6 +1530,14 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual([], [name for name in ("BASH_ENV", "ENV", "BASH_FUNC_revenium%%") if name in env])
         self.assertEqual(("C.UTF-8", SECRET), (env["LANG"], env["REVENIUM_API_KEY"]))
 
+    def test_a_tick_passes_only_the_allowlisted_host_environment(self):
+        plan = self.scheduler_mod.TickPlan(True, "", {"REVENIUM_API_KEY": SECRET})
+        with mock.patch.dict(os.environ, {**HOST_SECRETS, **HOST_NEEDED}):
+            self.make(plan).tick()
+        _, env = self.runs[0]
+        assert_allowlisted_env(self, env)
+        self.assertEqual(SECRET, env["REVENIUM_API_KEY"])
+
     def test_a_tick_takes_credentials_and_endpoint_from_its_plan_not_the_process_environment(self):
         plan = self.scheduler_mod.TickPlan(True, "", {"REVENIUM_API_KEY": SECRET,
                                                       "REVENIUM_API_URL": "https://api.revenium.ai/profitstream"})
@@ -1592,6 +1620,14 @@ class HookStderrTests(unittest.TestCase):
                                           "REVENIUM_API_KEY": "ambient-key"}):
             self.assertEqual({"context": "unset|unset"}, self.run_script(body))
 
+    def test_a_hook_script_gets_only_the_allowlisted_host_environment(self):
+        dump = self.tmp / "hook-env.json"
+        body = (f'python3 -c \'import json, os; json.dump(dict(os.environ), open("{dump}", "w"))\'\n'
+                "echo '{}'\n")
+        with mock.patch.dict(os.environ, {**HOST_SECRETS, **HOST_NEEDED}):
+            self.run_script(body)
+        assert_allowlisted_env(self, json.loads(dump.read_text()))
+
     def test_a_silent_hook_logs_nothing(self):
         with captured_logs("revenium_hermes", logging.WARNING) as records:
             self.run_script("echo '{}'\n")
@@ -1617,6 +1653,47 @@ class ClassifierProfileConsentTests(unittest.TestCase):
         profile.state_dir.mkdir(parents=True)
         (profile.state_dir / "consent.json").write_text(json.dumps({"classifyTasks": True}))
         self.assertTrue(classifier.consent_granted("classifyTasks", profile))
+
+    def load_with_bound_home(self, grants_by_home):
+        """Load the classifier as a gateway serving several profiles would:
+        HERMES_HOME is the root at import, and Hermes binds each profile's
+        home per call. Each home in grants_by_home gets its own consent.json."""
+        tmp = Path(tempfile.mkdtemp(prefix="revenium-bound-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        homes = {name: tmp if name == "root" else tmp / "profiles" / name for name in grants_by_home}
+        for name, granted in grants_by_home.items():
+            state = homes[name] / "state" / "revenium"
+            state.mkdir(parents=True)
+            (state / "consent.json").write_text(json.dumps({"classifyTasks": granted}))
+        clean = {k: v for k, v in os.environ.items() if not k.startswith(("REVENIUM_", "HERMES_"))}
+        with mock.patch.dict(os.environ, {**clean, "HERMES_HOME": str(tmp)}, clear=True):
+            spec = importlib.util.spec_from_file_location(
+                "_bound_home_classifier", SKILL / "plugins" / "revenium-classifier" / "classifier.py")
+            classifier = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(classifier)
+        bound = [homes["root"]]
+        constants = SimpleNamespace(get_hermes_home=lambda: bound[0])
+        patcher = mock.patch.dict(sys.modules, {"hermes_constants": constants})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return classifier, homes, bound
+
+    def test_a_session_with_no_profile_row_takes_consent_from_the_profile_hermes_bound(self):
+        classifier, homes, bound = self.load_with_bound_home({"root": True, "work": False})
+        bound[0] = homes["work"]
+        paths = classifier._paths_for_session("20261222_101500_abc123")
+        self.assertEqual(homes["work"] / "state" / "revenium" / "markers", paths.markers_dir)
+        self.assertFalse(classifier.consent_granted("classifyTasks", paths))
+        bound[0] = homes["root"]
+        self.assertTrue(classifier.consent_granted(
+            "classifyTasks", classifier._paths_for_session("20261222_101500_abc123")))
+
+    def test_a_profile_that_granted_is_not_held_back_by_the_root_that_refused(self):
+        classifier, homes, bound = self.load_with_bound_home({"root": False, "work": True})
+        bound[0] = homes["work"]
+        self.assertTrue(classifier.consent_granted("classifyTasks", classifier._module_paths()))
+        bound[0] = homes["root"]
+        self.assertFalse(classifier.consent_granted("classifyTasks", classifier._module_paths()))
 
 
 if __name__ == "__main__":

@@ -632,6 +632,19 @@ info()  { log "INFO " "$@"; }
 warn()  { log "WARN " "$@"; }
 error() { log "ERROR" "$@"; }
 
+# send_operator_notice <channel> <target> <message>
+# Operator notices go through `hermes send`, which delivers the text as written
+# with the messaging credentials Hermes already holds. It replaced a
+# `hermes chat --toolsets messaging` turn that asked a model to relay the text:
+# that turn needed a model-provider key, cost a model call and could reword a
+# halt notice. The message travels on stdin, so it stays out of the process
+# list. Returns hermes send's exit status; callers log the outcome.
+send_operator_notice() {
+  local channel="$1" target="$2" message="$3"
+  printf '%s\n' "${message}" \
+    | hermes send --to "${channel}:${target}" --file - --quiet >/dev/null 2>&1
+}
+
 # quick-260813-wnz (LOG-03/D-04): bound a metering log file to
 # REVENIUM_LOG_MAX_BYTES, truncating IN PLACE (never renaming, never
 # unlinking, never creating a `.1` sibling) so cron's `>> "${LOG_FILE}" 2>&1`

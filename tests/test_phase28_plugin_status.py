@@ -564,9 +564,10 @@ class Phase28PluginStatusTests(unittest.TestCase):
         and the script never takes a repair action (gateway restart, plugin
         reinstall, `hermes plugins` probe). The ONLY sanctioned Hermes CLI
         invocation anywhere in the script is the Task 2 not-broken-to-broken
-        notification dispatch via `hermes chat --toolsets messaging` — if a
-        `command -v hermes` probe is present at all, it must be paired with
-        that exact dispatch, never with a repair-oriented invocation.
+        notification dispatch through `send_operator_notice` (`hermes send`
+        in common.sh) — if a `command -v hermes` probe is present at all, it
+        must be paired with that exact dispatch, never with a repair-oriented
+        invocation.
         Comment lines are filtered out first so a header comment explaining
         this invariant cannot itself trip the assertion. Lines that are purely
         an `echo` of a string literal are filtered for the same reason: the
@@ -607,7 +608,7 @@ class Phase28PluginStatusTests(unittest.TestCase):
         self.assertNotIn('hermes plugins', code_text)
         self.assertNotIn('hermes restart', code_text)
         if 'command -v hermes' in code_text:
-            self.assertIn('hermes chat --toolsets messaging', code_text)
+            self.assertIn('send_operator_notice', code_text)
 
     # -- Task 1: stage-2 liveness -------------------------------------------
 
@@ -990,7 +991,7 @@ class Phase28PluginStatusTests(unittest.TestCase):
         """First run resolving broken against an absent prior status file
         emits the transition marker on stdout and, with a notify channel
         configured, dispatches exactly one message whose first token is
-        'chat' — proving the only use of the tool is notification dispatch."""
+        'send' — proving the only use of the tool is notification dispatch."""
         tmp = tempfile.mkdtemp(prefix='gsd-phase28-plugstat-notify-once-')
         try:
             scripts_dir, status_file, log_file, base_env = self._stalled_fixture_env(
@@ -1034,8 +1035,8 @@ class Phase28PluginStatusTests(unittest.TestCase):
                 f'expected exactly 1 dispatch on the first broken run; got {lines!r}',
             )
             self.assertEqual(
-                lines[0].split()[0], 'chat',
-                f'the only sanctioned hermes invocation is `hermes chat ...`; got {lines[0]!r}',
+                lines[0].split()[0], 'send',
+                f'the only sanctioned hermes invocation is `hermes send ...`; got {lines[0]!r}',
             )
 
             # The script must mutate nothing it inspects.

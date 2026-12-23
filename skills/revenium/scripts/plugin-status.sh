@@ -698,7 +698,7 @@ if [[ "${PLUGIN_BROKEN_TRANSITION}" == "true" ]]; then
 
   if [[ -n "${NOTIFY_CHANNEL}" && -n "${NOTIFY_TARGET}" ]]; then
     if command -v hermes >/dev/null 2>&1; then
-      if hermes chat --toolsets messaging -q "Use the send_message tool to send this exact message to ${NOTIFY_CHANNEL}:${NOTIFY_TARGET}: ${NOTIFY_MSG}" >/dev/null 2>&1; then
+      if send_operator_notice "${NOTIFY_CHANNEL}" "${NOTIFY_TARGET}" "${NOTIFY_MSG}"; then
         info "Plugin-health notification sent via Hermes ${NOTIFY_CHANNEL}"
       else
         warn "Failed to send plugin-health notification via Hermes ${NOTIFY_CHANNEL}"
