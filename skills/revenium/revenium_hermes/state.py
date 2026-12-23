@@ -64,18 +64,34 @@ class StatePaths:
                 "REVENIUM_AGENT_NAME": self.agent_name}
 
 
-# bash runs the file BASH_ENV names (sh: ENV) before any script, and imports
-# exported functions, which can shadow revenium or python3. None of that comes
-# from Hermes, so the plugin's scripts start without it. The revenium CLI's own
-# variables are dropped too: the plugin's credentials, identity and endpoint
-# come from its settings alone, so a key or URL exported in the shell that
-# started Hermes must not reach a script that skips them.
-_DROPPED_VARS = frozenset(("BASH_ENV", "ENV", *CLI_ENV_KEYS))
+# The scripts start from an allowlist, not from a copy of the Hermes process
+# environment: that environment holds model-provider keys and other secrets the
+# scripts never need, and everything a script starts (the revenium CLI, python3,
+# sqlite3, hermes send) would inherit them. The list is what those programs
+# need to run, find files and reach the network: the search path, the account,
+# temp dirs, locale and time zone, proxies and CA bundles, and the Hermes home.
+# Because nothing outside it passes, BASH_ENV, ENV and exported BASH_FUNC_*
+# functions (which would run code or shadow revenium/python3 before a script's
+# first line) cannot reach a script either.
+_BASE_ENV_NAMES = frozenset((
+    "PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "TMP", "TEMP", "TZ", "LANG", "LANGUAGE",
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
+    "http_proxy", "https_proxy", "no_proxy", "all_proxy",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+    "HERMES_HOME", "HERMES_DEFAULT_HOME",
+))
+_BASE_ENV_PREFIXES = ("LC_", "REVENIUM_")
+# The revenium CLI's own variables stay out even though they match REVENIUM_:
+# the plugin's credentials, identity and endpoint come from its settings alone,
+# so a key or URL exported in the shell that started Hermes must not reach a
+# script that skips them.
+_DROPPED_VARS = frozenset(CLI_ENV_KEYS)
 
 
 def script_base_env() -> dict:
     return {name: value for name, value in os.environ.items()
-            if name not in _DROPPED_VARS and not name.startswith("BASH_FUNC_")}
+            if name not in _DROPPED_VARS
+            and (name in _BASE_ENV_NAMES or name.startswith(_BASE_ENV_PREFIXES))}
 
 
 def _process_home() -> Path:

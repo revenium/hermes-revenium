@@ -20,9 +20,24 @@ this repository.
 - The skill no longer asks for Revenium credentials in the conversation. When any is
   missing it tells you to run `scripts/install.sh` in your own terminal, which prompts for
   them locally. In the plugin, credentials stay in `hermes plugins config revenium`.
+- The plugin's scripts start from a short allowlist of the Hermes environment (`PATH`,
+  `HOME`, locale, temp dirs, proxies, CA bundles, `HERMES_HOME` and `REVENIUM_*`) instead of a
+  copy of it, so model-provider keys and other secrets never reach the scripts or the
+  Revenium CLI.
+- Halt, shadow, plugin-health and migration notices go through `hermes send`, which delivers
+  the text as written. They used to ask a model to relay it with `hermes chat`, which cost a
+  model call and needed a provider key.
+- The setup check in `SKILL.md` applies only to requests about Revenium. It used to tell the
+  agent to stop all work until setup was done.
 
 ### Fixed
 
+- With several profiles served by one Hermes process, the classifier could read consent from
+  the wrong profile for a session whose record named none, so one profile's consent decided
+  what happened to another's transcript. It now asks Hermes for the current profile's home on
+  every call.
+- The hook scripts no longer pass the tool payload on the command line, where other users on
+  the machine could read it and a large result exceeded the argument limit and was lost.
 - Completions on OpenAI, Azure OpenAI, xAI and Groq models now send an input that includes
   the cache read, as those providers count it. Hermes stores the input with the read taken
   out, and Revenium takes it out again for these models, so cached calls were under-billed.

@@ -120,10 +120,10 @@ Skill content (scripts, references) lives at `~/.hermes/skills/revenium/`. Bundl
 
 ## Setup
 
-At the start of any operation, check whether `~/.hermes/state/revenium/config.json` exists AND contains a non-empty `ruleIds` array.
+This section applies only when the user asks about Revenium: setting it up, budgets, guardrails, metering or AI spend. Other requests go ahead whether or not setup is complete. For a Revenium request, check whether `~/.hermes/state/revenium/config.json` exists AND contains a non-empty `ruleIds` array.
 
-- **If YES** and the user has NOT requested reconfiguration: setup is complete. Proceed to the budget check. Do NOT re-run setup.
-- **If NO** (file missing or file exists but `ruleIds` is absent or an empty array): you MUST run the Setup Flow below before proceeding. Do NOT execute any operations until setup is complete.
+- **If YES** and the user has NOT requested reconfiguration: setup is complete. Do NOT re-run setup.
+- **If NO** (file missing or file exists but `ruleIds` is absent or an empty array): walk the user through the Setup Flow below before acting on the Revenium request. Do not hold up their other work.
 
 `config.json` may carry a legacy `alertId` field from a v1.2 install. Auto-migration deprecates and orphans that field, so ignore it for the setup-detection gate. The cron pipeline auto-migrates legacy installs on the next tick. See `docs/reference/migration-guardrails.md` for the migration contract.
 

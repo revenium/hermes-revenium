@@ -258,9 +258,48 @@ DEFAULT_PROFILE_SLOTS = frozenset({"default", "main"})
 _NS_RE = re.compile(r"^agent:([^:]+):")
 
 
+def _current_hermes_home() -> Path:
+    """The Hermes home of the profile this call runs for. A gateway serving
+    several profiles binds each one's home per context, so the home captured at
+    import (HERMES_HOME) can belong to another profile; get_hermes_home() reads
+    the binding. Outside Hermes nothing binds a home per call, so it is the
+    import-time home, as before."""
+    try:
+        from hermes_constants import get_hermes_home
+        return Path(get_hermes_home())
+    except Exception:
+        return HERMES_HOME
+
+
+def _paths_for_home(home: Path) -> "_Paths":
+    state_dir = home / "state" / "revenium"
+    markers_dir = state_dir / "markers"
+    return _Paths(
+        hermes_home=home,
+        state_dir=state_dir,
+        markers_dir=markers_dir,
+        markers_ready_dir=markers_dir / ".ready",
+        taxonomy_file=state_dir / "task-taxonomy.json",
+        job_taxonomy_file=state_dir / "job-taxonomy.json",
+        guardrail_status_file=state_dir / "guardrail-status.json",
+        config_file=state_dir / "config.json",
+        state_db=home / "state.db",
+        job_assessments_dir=state_dir / "job-assessments",
+        role_taxonomy_file=state_dir / "role-taxonomy.json",
+    )
+
+
 def _module_paths() -> "_Paths":
-    """The process-level paths (module globals). Read live so tests that reload
-    the module with new env vars still resolve correctly."""
+    """The paths of the profile this call runs for, used whenever a session's
+    own row names no profile. Resolved per call, never from the home captured
+    at import: on a gateway serving several profiles that home is one profile's,
+    and consent read there would decide what happens to another profile's
+    transcripts. When the current home is the import-time one, the module
+    globals apply, so the REVENIUM_* path overrides keep working for the
+    process's own home and nowhere else (as in revenium_hermes.state)."""
+    home = _current_hermes_home()
+    if home != HERMES_HOME:
+        return _paths_for_home(home)
     return _Paths(
         HERMES_HOME, STATE_DIR, MARKERS_DIR, MARKERS_READY_DIR,
         TAXONOMY_FILE, JOB_TAXONOMY_FILE, GUARDRAIL_STATUS_FILE, CONFIG_FILE,
@@ -484,21 +523,7 @@ def _paths_for_session(session_id: str) -> "_Paths":
         profile_home = HERMES_HOME / "profiles" / profile
         if not profile_home.is_dir():
             return _module_paths()
-        state_dir = profile_home / "state" / "revenium"
-        markers_dir = state_dir / "markers"
-        return _Paths(
-            hermes_home=profile_home,
-            state_dir=state_dir,
-            markers_dir=markers_dir,
-            markers_ready_dir=markers_dir / ".ready",
-            taxonomy_file=state_dir / "task-taxonomy.json",
-            job_taxonomy_file=state_dir / "job-taxonomy.json",
-            guardrail_status_file=state_dir / "guardrail-status.json",
-            config_file=state_dir / "config.json",
-            state_db=profile_home / "state.db",
-            job_assessments_dir=state_dir / "job-assessments",
-            role_taxonomy_file=state_dir / "role-taxonomy.json",
-        )
+        return _paths_for_home(profile_home)
     except Exception:
         return _module_paths()
 

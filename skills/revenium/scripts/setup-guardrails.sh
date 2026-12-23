@@ -645,7 +645,7 @@ PY
     notify_channel=$(read_config_field notifyChannel)
     notify_target=$(read_config_field notifyTarget)
     if [[ -n "${notify_channel}" && -n "${notify_target}" ]] && command -v hermes >/dev/null 2>&1; then
-      if hermes chat --toolsets messaging -q "Use the send_message tool to send this exact message to ${notify_channel}:${notify_target}: ${msg}" >/dev/null 2>&1; then
+      if send_operator_notice "${notify_channel}" "${notify_target}" "${msg}"; then
         info "Migration failure notification sent (class=${error_class})"
       else
         warn "Failed to send migration notification (class=${error_class})"

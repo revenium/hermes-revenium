@@ -21,14 +21,23 @@ consent_granted collectUsage || exit 0
 # Capture the tool call: parse payload, resolve session_id, apply success heuristic,
 # append a compact 8-key JSONL record. Guarded with || true so any Python failure
 # exits 0 and never blocks the agent (TOOLCAP-03, TOOLCAP-04).
+# The payload carries the tool's full result, so it reaches python on fd 3
+# through a here-string (a private, already-unlinked temp file or a pipe),
+# never as an argument: arguments are visible to every user on the machine
+# through ps, and a large result exceeds the argument size limit, which made
+# the exec fail and lost the event.
 TOOL_EVENTS_DIR="${TOOL_EVENTS_DIR}" HERMES_HOME="${HERMES_HOME}" \
-  python3 - "${payload}" <<'PYEOF' || true
+  python3 - 3<<<"${payload}" <<'PYEOF' || true
 import fcntl, json, os, re, sys, time
 
 # CR-01: only alphanumeric, underscore, hyphen; max 128 chars.
 _SID_RE = re.compile(r'^[A-Za-z0-9_-]{1,128}$')
 
-payload_str = sys.argv[1] if len(sys.argv) > 1 else "{}"
+try:
+    with os.fdopen(3, encoding="utf-8", errors="replace") as _payload_fh:
+        payload_str = _payload_fh.read()
+except OSError:
+    payload_str = "{}"
 try:
     payload = json.loads(payload_str)
 except (json.JSONDecodeError, ValueError):

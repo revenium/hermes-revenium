@@ -60,9 +60,13 @@ except Exception:
 
   if [[ -n "${WARN_INFO}" ]]; then
     # Resolve session_id: try payload first, then scan sessions dir (Pitfall 2).
-    SESSION_ID=$(HERMES_HOME="${HERMES_HOME}" REVENIUM_HOOK_PAYLOAD="${payload}" python3 -c "
+    SESSION_ID=$(HERMES_HOME="${HERMES_HOME}" python3 -c "
 import json, os
-payload_str = os.environ.get('REVENIUM_HOOK_PAYLOAD', '{}')
+try:
+    with os.fdopen(3, encoding='utf-8', errors='replace') as fh:
+        payload_str = fh.read()
+except OSError:
+    payload_str = '{}'
 try:
     payload_obj = json.loads(payload_str)
     sid = payload_obj.get('session_id', '') or ''
@@ -92,7 +96,7 @@ try:
         print(UNRESOLVED_SID)
 except Exception:
     print(UNRESOLVED_SID)
-" 2>/dev/null || echo "unresolved-session")
+" 3<<<"${payload}" 2>/dev/null || echo "unresolved-session")
     # The id becomes part of a flag-file path; the same CR-01 shape
     # post_tool_call.sh enforces keeps a "/" or ".." out of it.
     [[ "${SESSION_ID}" =~ ^[A-Za-z0-9_-]{1,128}$ ]] || SESSION_ID="unresolved-session"
@@ -124,13 +128,18 @@ fi
 
 # Arc-in-progress gate (D-06): write the CANCELLED marker only if an arc was in
 # progress. Guard with || true so a failure here never prevents the block directive.
-MARKERS_DIR="${MARKERS_DIR}" python3 - "${MARKERS_DIR}" "${payload}" <<'PYEOF' || true
+# The payload (the tool's arguments) reaches python on fd 3, never as an
+# argument; see post_tool_call.sh for why.
+MARKERS_DIR="${MARKERS_DIR}" python3 - "${MARKERS_DIR}" 3<<<"${payload}" <<'PYEOF' || true
 import fcntl, json, os, secrets, sys, time
 
 markers_dir = sys.argv[1]
 try:
-    payload = json.loads(sys.argv[2]) if len(sys.argv) > 2 else {}
-except (json.JSONDecodeError, IndexError):
+    with os.fdopen(3, encoding="utf-8", errors="replace") as _payload_fh:
+        payload = json.loads(_payload_fh.read() or "{}")
+except (OSError, ValueError):
+    payload = {}
+if not isinstance(payload, dict):
     payload = {}
 
 # Resolve session_id: try payload first (may be empty string per Hermes source),
