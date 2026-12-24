@@ -6,7 +6,7 @@ Add Revenium for Hermes: opt-in task costs and budget controls
 
 ## PR description
 
-This entry pins the [Revenium plugin](https://github.com/revenium/hermes-revenium/tree/697ff965487f962d51fb7a41659ded0eb7ed6ba0/skills/revenium) at `697ff965487f962d51fb7a41659ded0eb7ed6ba0` (1.0.0, Linux and macOS, Hermes 0.21.5 or later). It groups model usage by task and job, including retries and subagents. Local usage capture requires no account. Reporting and budgets require a Revenium account.
+This entry pins the [Revenium plugin](https://github.com/revenium/hermes-revenium/tree/91c3c02132cc1e125ba3a170807be7d8745ea538/skills/revenium) at `91c3c02132cc1e125ba3a170807be7d8745ea538` (1.0.0, Linux and macOS, Hermes 0.21.5 or later). It groups model usage by task and job, including retries and subagents. Local usage capture requires no account. Reporting and budgets require a Revenium account.
 
 All six switches default to off on a fresh install. Only a Boolean `true` grants consent. An existing skill install keeps control of its consent record until the operator runs `hermes revenium consent adopt`.
 
