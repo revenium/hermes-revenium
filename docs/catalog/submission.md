@@ -6,7 +6,7 @@ Add Revenium for Hermes: opt-in task costs and budget controls
 
 ## PR description
 
-This entry pins the [Revenium plugin](https://github.com/revenium/hermes-revenium/tree/91c3c02132cc1e125ba3a170807be7d8745ea538/skills/revenium) at `91c3c02132cc1e125ba3a170807be7d8745ea538` (1.0.0, Linux and macOS, Hermes 0.21.5 or later). It groups model usage by task and job, including retries and subagents. Local usage capture requires no account. Reporting and budgets require a Revenium account.
+This entry pins the [Revenium plugin](https://github.com/revenium/hermes-revenium/tree/8359742fac6b5cd3d6c7759f47e6e359c04f8687/skills/revenium) at `8359742fac6b5cd3d6c7759f47e6e359c04f8687` (1.0.0, Linux and macOS, Hermes 0.21.5 or later). It groups model usage by task and job, including retries and subagents. Local usage capture requires no account. Reporting and budgets require a Revenium account.
 
 All six switches default to off on a fresh install. Only a Boolean `true` grants consent. An existing skill install keeps control of its consent record until the operator runs `hermes revenium consent adopt`.
 
@@ -39,7 +39,7 @@ hermes plugins enable revenium
 hermes revenium status --json
 ```
 
-On Hermes 1.0.7, both validations passed 15 checks with no warnings. Status returned `ready: false` (expected exit code 1), all six permissions off, no missing tools and the plugin default endpoint. The Marketplace and consent suites passed 151 tests on Python 3.12. This verifies loading from the pinned directory, not public catalog discovery or live reporting.
+On Hermes 1.0.8, both validations passed 15 checks with no warnings. Status returned `ready: false` (expected exit code 1), all six permissions off, no missing tools and the plugin default endpoint. The full Revenium test suite passed 3,382 tests on Python 3.15. This verifies loading from the pinned directory, not public catalog discovery or live reporting.
 
 ---
 
