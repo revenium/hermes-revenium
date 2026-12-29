@@ -178,8 +178,11 @@ class ReporterMemoTests(unittest.TestCase):
     def test_session_moved_to_another_profile_is_not_a_hit(self):
         # Greptile #154: a hit skips resolve_markers_dir, and the state.db
         # row the key covers does not carry profile_name. A session whose
-        # owning profile directory appears after it was cached must take the
-        # full pass, which routes it to that profile, not replay this one.
+        # owning profile directory appears after it was cached must not
+        # replay this profile's memo. Third catalog review (one profile per
+        # process): it used to take the full pass and be routed to that
+        # profile; it is now skipped before the memo is consulted, counted
+        # as other-profile, and its stale memo record (never replayed) stays.
         with tempfile.TemporaryDirectory(prefix='gsd-memo-profile-') as tmp:
             (scripts_dir, state_dir, log_file, ledger_file, jobs_ledger_file,
              invocations_log, spawn_log, env) = self._fixture(tmp)
@@ -197,11 +200,14 @@ class ReporterMemoTests(unittest.TestCase):
                           'precondition: while the profile dir is absent the session is ours')
             os.makedirs(os.path.join(tmp, 'profiles', 'other'))
             open(log_file, 'w').close()
+            ledger_before = Path(ledger_file).read_text() if os.path.exists(ledger_file) else ''
             r, _ = _tick(scripts_dir, env, spawn_log)
             self.assertEqual(0, r.returncode, r.stderr)
             self.assertNotIn('memo: skipped', Path(log_file).read_text(),
                              'a session now owned by another profile must not hit')
-            self.assertNotIn('sess-memo', _memo_sids(state_dir) or [])
+            self.assertIn('other-profile 1', Path(log_file).read_text())
+            self.assertEqual(ledger_before, Path(ledger_file).read_text()
+                             if os.path.exists(ledger_file) else '')
 
     def test_unreadable_marker_is_never_cached(self):
         # Greptile #154: a marker that exists but cannot be read makes the job

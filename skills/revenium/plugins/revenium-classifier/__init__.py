@@ -46,7 +46,8 @@ from pathlib import Path
 from .classifier import (
     CLASSIFY_TASKS,
     MARKERS_READY_DIR,
-    _paths_for_session,
+    _foreign_profile_for_session,
+    _module_paths,
     bind_host_llm,
     consent_granted,
     run_classification,
@@ -58,9 +59,13 @@ logger = logging.getLogger("revenium_classifier")
 
 def _classification_allowed(session_id) -> bool:
     """Without classifyTasks consent a classification hook writes nothing,
-    not even the .ready sentinel."""
+    not even the .ready sentinel. A session another profile owns is not this
+    process's to classify, and consent is read only from the home this call
+    runs for: another profile's consent never decides what happens here."""
     try:
-        return bool(session_id) and consent_granted(CLASSIFY_TASKS, _paths_for_session(session_id))
+        if not session_id or _foreign_profile_for_session(session_id):
+            return False
+        return consent_granted(CLASSIFY_TASKS)
     except Exception:
         return False
 
@@ -73,21 +78,20 @@ def _write_sentinel(session_id) -> None:
     sentinel absence defers reporting until the session's started_at ages past
     REVENIUM_CRON_SETTLE_SECONDS (default 600s per BUG-1).
 
-    BUG-4: the sentinel MUST land under the OWNING profile's markers/.ready dir so
-    that profile's per-profile cron picks it up. In the multiplex single-gateway
-    process the module MARKERS_READY_DIR points at the default home, which would
-    strand a namespaced session's sentinel; _paths_for_session resolves the
-    profile's ready dir. Non-multiplex sessions resolve to the module dir
-    (byte-identical to before).
+    One profile per process (third catalog review, replacing BUG-4's
+    per-session resolution): the sentinel lands only in the ready dir of the
+    home this call runs for, and a session another profile owns gets none,
+    because this process neither classified it nor may write into another
+    profile's home. Single-profile installs resolve to the same dir as before.
 
     D-04 belt: any IOError / OSError / PermissionError on the sentinel write is
     logged and swallowed — the sentinel is best-effort, and the cron's
     aged-safety-net handles silent failures. This helper NEVER raises.
     """
-    if not session_id:
+    if not session_id or _foreign_profile_for_session(session_id):
         return
     try:
-        ready_dir = _paths_for_session(session_id).markers_ready_dir
+        ready_dir = _module_paths().markers_ready_dir
         ready_dir.mkdir(parents=True, exist_ok=True)
         sentinel_path = ready_dir / session_id
         sentinel_path.touch(exist_ok=True)
@@ -254,10 +258,8 @@ def _on_post_llm_call(
 
     No guard here. Task 1 (Phase 29 / HOOK-03) placed the authoritative
     already-classified latch inside run_classification_async's Step 3, where
-    the per-session _Paths are already resolved by _paths_for_session. A
-    second guard in this file would need to resolve those paths again, which
-    is exactly where a multiplexed-profile session would get the wrong
-    markers directory. One gate, one path resolution — every registered
+    the session's _Paths are already resolved. A second guard in this file
+    would duplicate that read for no gain. One gate — every registered
     trigger inherits it.
 
     No sentinel here, deliberately. _write_sentinel means "the plugin has

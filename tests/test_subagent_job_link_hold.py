@@ -502,15 +502,20 @@ class SubagentJobLinkHoldTests(unittest.TestCase):
         self._tick()
         self.assertNotIn(f"subagent session(s) of {root}", self._cron_log())
 
-        # The first tick shipped the child; forget that so it has something
-        # new to ship again, then take the root's job record away.
+        # Inverted by the third catalog review (one profile per process). This
+        # used to show the first tick SHIPPING gtm's child and, once the
+        # root's job record was gone, HOLDING it. Both sessions belong to gtm,
+        # so this process skips them before any hold decision, ships nothing,
+        # writes no ledger line and counts them.
+        self.assertIn("other-profile 2", self._cron_log())
         for name in ("revenium-hermes.ledger", "revenium-jobs.ledger"):
             path = os.path.join(self.sd, name)
             if os.path.exists(path):
-                os.remove(path)
+                self.assertNotIn("agent:gtm:", open(path).read())
         os.remove(os.path.join(gtm_md, f"{root}.jsonl"))
         self._tick()
-        self.assertIn(f"holding 1 subagent session(s) of {root}", self._cron_log())
+        self.assertNotIn(f"subagent session(s) of {root}", self._cron_log())
+        self.assertEqual(self._cron_log().count("other-profile 2"), 2)
 
 
 if __name__ == "__main__":

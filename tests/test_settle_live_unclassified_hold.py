@@ -355,11 +355,16 @@ class SettleLiveUnclassifiedHoldTests(unittest.TestCase):
         self._tick()
         self.assertNotIn(f"holding {sid}", self._cron_log())
 
-        # Control: with no marker anywhere the same session IS held, so the
-        # assertion above is not vacuous.
+        # Inverted by the third catalog review (one profile per process). The
+        # control used to show that with no marker anywhere this process DID
+        # hold gtm's session. gtm's session is no longer this process's at
+        # all: it is skipped before any hold decision, with or without its
+        # markers, and counted instead of held.
+        self.assertIn("other-profile 1", self._cron_log())
         os.remove(os.path.join(gtm_md, f"{sid}.jsonl"))
         self._tick()
-        self.assertIn(f"holding {sid}", self._cron_log())
+        self.assertNotIn(f"holding {sid}", self._cron_log())
+        self.assertEqual(self._cron_log().count("other-profile 1"), 2)
 
 
 if __name__ == "__main__":

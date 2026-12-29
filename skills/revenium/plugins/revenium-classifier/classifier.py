@@ -204,18 +204,18 @@ _LABEL_CALL_FAILURES_MAX_SESSIONS = 1024
 
 logger = logging.getLogger("revenium_classifier")
 
-# BUG-4 (multiplex correctness): in the opt-in gateway.multiplex_profiles mode a
-# SINGLE default gateway process serves EVERY profile; sessions are namespaced
-# `agent:<profile>:…` and each profile keeps its OWN home/state.db/markers under
-# ~/.hermes/profiles/<profile>/ (see user-guide/multi-profile-gateways.md). The
-# module-level path constants above are import-time snapshots of the PROCESS env,
-# so in the multiplexer they always point at the default home — every profile's
-# markers would land in the wrong state/revenium/ and the per-profile cron would
-# never see them. To fix this we resolve the owning profile's paths PER SESSION
-# from the session-id namespace and thread them through every filesystem/db
-# helper. In one-process-per-profile mode (the default) the session-id is not
-# namespaced and the profile home does not exist under this process's home, so
-# resolution falls back to the module paths — byte-identical to pre-BUG-4.
+# BUG-4 (multiplex correctness), revised by the third catalog review: in the
+# opt-in gateway.multiplex_profiles mode a SINGLE default gateway process serves
+# EVERY profile, and each profile keeps its OWN home/state.db/markers under
+# ~/.hermes/profiles/<profile>/ (see user-guide/multi-profile-gateways.md). BUG-4
+# used to resolve the owning profile's paths per session and write that
+# profile's markers from this process. That classified another profile's
+# transcripts under this process's consent and model credentials, so the rule is
+# now one profile per process: the resolvers below only DETECT ownership
+# (_foreign_profile_for_session), a session another profile owns is skipped
+# without any write or model call, and every path and consent read uses the home
+# this call runs for (_module_paths). In one-process-per-profile mode (the
+# default) nothing resolves elsewhere, so behaviour is byte-identical.
 
 from collections import namedtuple  # noqa: E402  (kept local to BUG-4 machinery)
 
@@ -549,6 +549,67 @@ def _walk_to_root_session(sid: str, max_depth: int = 10, paths: "_Paths | None" 
         return sid  # locked, missing, or any sqlite error → treat as root
     except Exception:
         return sid  # belt: D-04 invariant
+
+
+# post_api_request fires once per API call, so the ownership verdict is cached
+# per (own state dir, session) instead of re-reading state.db on every call.
+# Bounded and cleared when full: a long-lived gateway sees an unbounded number
+# of sessions, and a cleared entry only costs one more lookup.
+# Only a "foreign" verdict is certain: the resolvers fail open to this
+# profile's paths on a locked or unreadable state.db, so an "own" verdict may
+# be that fallback. Cached forever, it would keep classifying another
+# profile's session under this profile's consent after the database recovers.
+# An "own" verdict therefore expires after _OWN_VERDICT_TTL_SECONDS.
+_FOREIGN_VERDICTS: dict = {}
+_FOREIGN_VERDICTS_MAX = 4096
+_OWN_VERDICT_TTL_SECONDS = 60.0
+
+
+def _foreign_profile_for_session(session_id) -> "str | None":
+    """Name of the profile that owns `session_id` when it is not the profile
+    this call runs for, else None.
+
+    One profile per process: classifying another profile's session would send
+    its transcript to a model under this profile's consent and credentials and
+    write into a home this process does not own. A session is foreign when it,
+    or the root of its parent chain, resolves (through _paths_for_session) to a
+    state dir other than _module_paths()'s. Any error means "own", the same
+    fail-open the resolvers already have, so a single-profile install is never
+    affected. Logs one INFO line the first time a session is found foreign.
+    Never raises."""
+    if not session_id:
+        return None
+    try:
+        sid = str(session_id)
+        own = _module_paths()
+        key = (str(own.state_dir), sid)
+        cached = _FOREIGN_VERDICTS.get(key)
+        if cached is not None:
+            verdict, expires_at = cached
+            if expires_at is None or time.monotonic() < expires_at:
+                return verdict
+        verdict = None
+        if _paths_for_session(sid).state_dir != own.state_dir:
+            verdict = _profile_name_for_session(sid) or "another profile"
+        else:
+            root = _walk_to_root_session(sid, paths=own)
+            if root and root != sid and _paths_for_session(root).state_dir != own.state_dir:
+                verdict = _profile_name_for_session(root) or "another profile"
+        if len(_FOREIGN_VERDICTS) >= _FOREIGN_VERDICTS_MAX:
+            _FOREIGN_VERDICTS.clear()
+        _FOREIGN_VERDICTS[key] = (
+            verdict,
+            None if verdict else time.monotonic() + _OWN_VERDICT_TTL_SECONDS,
+        )
+        if verdict:
+            logger.info(
+                "revenium-classifier: skipping sid=%s owned by profile %r; this "
+                "process classifies only its own profile's sessions",
+                sid, verdict,
+            )
+        return verdict
+    except Exception:
+        return None
 
 
 def _read_session_messages(sid: str, paths: "_Paths | None" = None) -> "tuple[str, str]":
@@ -6706,12 +6767,13 @@ async def run_classification_async(
     if not session_id:
         return
     try:
-        # BUG-4: resolve the state paths that OWN this session ONCE, up front, and
-        # thread them through every filesystem/db helper below. In the multiplex
-        # single-gateway process this points at the profile's own home/state.db/
-        # markers; everywhere else it is the module (process) paths, byte-identical
-        # to pre-BUG-4.
-        p = _paths_for_session(session_id)
+        # One profile per process: a session another profile owns is left to
+        # that profile's own process, before consent, taxonomy seeding, markers,
+        # job inference or any model call. Everything below then reads and
+        # writes only the home this call runs for.
+        if _foreign_profile_for_session(session_id):
+            return
+        p = _module_paths()
         if not consent_granted(CLASSIFY_TASKS, paths=p):
             return
         seed_taxonomies(p)

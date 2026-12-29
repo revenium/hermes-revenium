@@ -7,11 +7,18 @@ set -euo pipefail
 # script used to fill that gap by cloning the repository's default branch. It no
 # longer downloads anything: a skill that fetches code from a moving branch at
 # setup time runs code nobody reviewed at the commit the user installed, which
-# defeats the Hermes plugin catalog's commit pin. A catalog install already
-# carries scripts/ and plugins/, so it never needed the fetch.
+# defeats the Hermes plugin catalog's commit pin.
 #
-# So this script runs the bundled installer when the bundle is complete, and
-# otherwise stops and says how to get a complete copy. All flags pass through to
+# The legacy installer (scripts/install.sh) is not part of skills/revenium
+# either: it lives in the repository's installer/ directory, because it approves
+# hooks, restarts the gateway and writes CLI credentials, and the catalog
+# installs skills/revenium as is. Only a clone install (the repository's root
+# install.sh) puts it into the installed bundle. A catalog plugin install is
+# configured natively instead (`hermes plugins enable revenium`, then
+# `hermes plugins config revenium`).
+#
+# So this script runs the bundled installer when a clone install put one there,
+# and otherwise stops and says how to set up instead. All flags pass through to
 # scripts/install.sh.
 #
 # This is intentionally NOT sourcing scripts/common.sh: scripts/ may be absent.
@@ -36,10 +43,12 @@ for arg in "$@"; do
 done
 
 if [[ ! -f "${DEST}/scripts/install.sh" || ! -d "${DEST}/plugins/revenium-classifier" ]]; then
-  echo "ERROR: ${DEST} has no scripts/ or plugins/, so there is nothing to install." >&2
-  echo "  'hermes skills install' ships only SKILL.md and references/. Install the" >&2
-  echo "  revenium plugin from the Hermes plugin catalog, or install the skill from" >&2
-  echo "  a checkout of the repository: ${INSTALL_DOCS}" >&2
+  echo "ERROR: ${DEST} has no installer (scripts/install.sh) or no plugins/, so there" >&2
+  echo "  is nothing to hand off to. Plugin catalog installs and 'hermes skills install'" >&2
+  echo "  copies do not include the installer. With the revenium plugin from the Hermes" >&2
+  echo "  plugin catalog, run 'hermes plugins enable revenium' and set it up with" >&2
+  echo "  'hermes plugins config revenium'. For a skill install, run the repository's" >&2
+  echo "  install.sh from a checkout: ${INSTALL_DOCS}" >&2
   echo "  Nothing was downloaded or changed." >&2
   exit 1
 fi

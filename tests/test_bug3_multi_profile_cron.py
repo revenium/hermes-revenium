@@ -23,6 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "skills" / "revenium" / "scripts"
+INSTALLER = ROOT / "installer"
 
 
 class TestBug3MultiProfileCron(unittest.TestCase):
@@ -67,7 +68,7 @@ class TestBug3MultiProfileCron(unittest.TestCase):
 
     def _run(self, script, *args):
         return subprocess.run(
-            ["bash", str(SCRIPTS / script), *args],
+            ["bash", str(INSTALLER / script), *args],
             env=self.env, capture_output=True, text=True, timeout=30,
         )
 

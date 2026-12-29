@@ -1061,6 +1061,9 @@ class PruneProbeWarnFlagsTests(unittest.TestCase):
         """
         scripts = (ROOT / 'skills' / 'revenium' / 'scripts')
         self.assertEqual([], _non_literal_supports_flag_calls(scripts))
+        # The legacy installers moved out of the catalog subdir; a clone install
+        # still ships them next to common.sh, so they stay inside the bound.
+        self.assertEqual([], _non_literal_supports_flag_calls(ROOT / 'installer'))
 
 if __name__ == '__main__':
     unittest.main()

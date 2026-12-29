@@ -2,7 +2,7 @@
 
 [← Documentation index](README.md)
 
-For a skill install, update your checkout and rerun `install.sh`. `hermes skills install` alone refreshes the skill and references but leaves the old runtime in place, and `bootstrap.sh` no longer downloads updates. Check that `HERMES_HOME` is unset or points to `~/.hermes` before updating the default profile.
+For a skill install, update your checkout and rerun `install.sh`. `hermes skills install` alone refreshes the skill and references but leaves the old runtime in place, and `bootstrap.sh` no longer downloads updates. The installers now live in the repository's `installer/` directory rather than `skills/revenium/scripts/`; `install.sh` copies them into `~/.hermes/skills/revenium/scripts/` as before, so commands such as `bash ~/.hermes/skills/revenium/scripts/install-hooks.sh` keep working after a clone install. Check that `HERMES_HOME` is unset or points to `~/.hermes` before updating the default profile.
 
 **Check auxiliary usage before upgrading an autonomous agent near its limit.** With an empty ledger, the first report includes accumulated calls. Later reports include only new usage. To opt out, set `REVENIUM_AUX_METERING=disabled` before upgrading. See [Auxiliary usage migration](migration-auxiliary-usage.md).
 

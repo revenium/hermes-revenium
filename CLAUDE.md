@@ -6,7 +6,7 @@ Claude Code (claude.ai/code) reads this repository guidance.
 
 A distribution package for a single Hermes Agent skill (`revenium`) that adds Revenium guardrails-based budget enforcement and usage metering to Hermes. There is no build step, compiled artifact or application runtime here. Hermes consumes the repo as a GitHub tap, an `external_dirs` entry or a copy into `~/.hermes/skills/`.
 
-The skill itself lives at `skills/revenium/` and is the only thing end users install. Everything else (`docs/`, `tests/`, `install.sh`, `assistant-skill/`, `README.md`) is packaging metadata. Check `tests/test_repository.py::test_expected_files_exist` before assuming a file is or isn't part of the skill.
+The skill itself lives at `skills/revenium/` and is the only thing end users install. Everything else (`docs/`, `tests/`, `install.sh`, `installer/`, `assistant-skill/`, `README.md`) is packaging metadata. The catalog pins `skills/revenium/` and installs it as is, so that directory ships no installer: the six legacy installers (`install.sh`, `install-hooks.sh`, `install-cron.sh`, `install-plugin.sh`, `uninstall-hooks.sh`, `uninstall-cron.sh`) live in `installer/`, and only a clone install (the root `install.sh`) copies them into the installed bundle's `scripts/`. `tests/test_catalog_tree_excludes_installers.py` pins this. Check `tests/test_repository.py::test_expected_files_exist` before assuming a file is or isn't part of the skill.
 
 ## Common commands
 
@@ -18,12 +18,16 @@ python3 -m unittest discover -s tests -p 'test_*.py' -v
 python3 -m unittest tests.test_repository.RepositoryTests
 python3 -m unittest tests.test_repository.RepositoryTests.test_runtime_paths_are_hermes_native
 
-# Install from a clone: copies skills/revenium/ into ~/.hermes/skills/revenium/,
-# then hands off to the bundled installer (credentials, plugin, hooks, rules, cron, restart)
+# Install from a clone: assembles skills/revenium/ plus installer/*.sh, copies the
+# bundle into ~/.hermes/skills/revenium/, then hands off to the bundled installer
+# (credentials, plugin, hooks, rules, cron, restart)
 bash install.sh
 
-# Same thing when the skill is already on the host
+# Same thing when a clone install already put the skill on the host
 bash ~/.hermes/skills/revenium/scripts/install.sh
+
+# The legacy installers from a checkout (same behavior; they find common.sh in skills/revenium/scripts/)
+bash installer/install-hooks.sh   # or install.sh, install-cron.sh, install-plugin.sh, uninstall-*.sh
 
 # Drive the runtime pieces manually after install
 bash ~/.hermes/skills/revenium/scripts/cron.sh              # one tick: all seven stages
@@ -40,7 +44,7 @@ bash ~/.hermes/skills/revenium/scripts/correct-assessment.sh --job-id <id> --val
   --currency USD --reason <text> [--dry-run]   # append a correction (operator-only, never in cron)
 bash ~/.hermes/skills/revenium/scripts/declare-baseline.sh <job_type> [--dry-run]   # job-type baseline + overhead per unit (operator-only, never in cron; no flags = read-only report)
 
-# Per-concern install / diagnostics
+# Per-concern install / diagnostics (install-*.sh and uninstall-*.sh exist in the bundle only after a clone install)
 bash ~/.hermes/skills/revenium/scripts/install-plugin.sh    # classifier plugin into the profile's plugins/
 bash ~/.hermes/skills/revenium/scripts/install-hooks.sh     # register the three shell hooks in config.yaml
 bash ~/.hermes/skills/revenium/scripts/setup-guardrails.sh --interactive  # create the budget rules
@@ -157,7 +161,7 @@ Every path that collects, classifies, transmits or enforces reads `state/reveniu
 
 Mutable state lives under `~/.hermes/state/revenium/`. Skill content lives under `~/.hermes/skills/revenium/`. Do not write runtime state into the skill directory. `tests/test_repository.py::test_runtime_paths_are_hermes_native` enforces that `common.sh` continues to use `.hermes` and `state/revenium` and asserts the presence of every state path variable listed below.
 
-`scripts/common.sh` is the single source of truth for state paths. Add new paths there, between the existing declarations and the `mkdir -p`, never inline in a calling script. It also owns `ensure_path`, the `log`/`info`/`warn`/`error` helpers, `rotate_log_if_needed`, the CLI capability probes (`has_guardrails_cli`, `supports_flag`), the session-identity helpers (`get_root_session_id`, `resolve_markers_dir`, `resolve_team_id`) and the fleet helpers (`hermes_profile_homes`, `default_agent_name_for_profile`).
+`scripts/common.sh` is the single source of truth for state paths. Add new paths there, between the existing declarations and the `mkdir -p`, never inline in a calling script. It also owns `ensure_path`, the `log`/`info`/`warn`/`error` helpers, `rotate_log_if_needed`, the CLI capability probes (`has_guardrails_cli`, `supports_flag`), the session-identity helpers (`get_root_session_id`, `resolve_markers_dir`, `markers_dir_is_other_profile`, `resolve_team_id`) and the fleet helpers (`hermes_profile_homes`, `default_agent_name_for_profile`).
 
 Two dimensions have separate defaults in `common.sh`: `REVENIUM_AGENT_NAME` (the AGENT dimension, `Hermes` or `Hermes-<profile>`) and `REVENIUM_SQUAD_NAME` (the SQUAD dimension, which spans agents and requires an empty default for backward compatibility). `organizationName` is neither; `warn_if_org_looks_like_agent` exists because operators kept conflating them.
 
@@ -170,7 +174,7 @@ A failed task-label model call (exception or timeout, `CLASSIFY_CALL_FAILED`) wr
 Two invariants:
 
 - **`run_classification_async` must never raise.** Every error path is caught and logged with `logger.warning`. An uncaught exception silently drops a turn's classification.
-- **Per-session path resolution.** In multiplexed-profile mode a single gateway process serves every profile, so module-level path constants point at the wrong home. `_paths_for_session` re-resolves from the `agent:<profile>:…` session namespace; the cron side mirrors this through `scripts/resolve-markers-dir.py`. Both fail open to the process-level paths. In the plugin those are resolved per call: `_module_paths` asks `hermes_constants.get_hermes_home()` every time, because a gateway serving several profiles binds each one's home per context and the home captured at import belongs to one of them, so one profile's consent could otherwise decide what happens to another's transcript. The module globals, with their `REVENIUM_*` overrides, apply only while the current home is the import-time one. Pinned by `tests/test_marketplace_plugin.py::ClassifierProfileConsentTests`.
+- **One profile per process.** In multiplexed-profile mode (`gateway.multiplex_profiles`) a single gateway process sees every profile's sessions. Classifying one of another profile's sessions would send its transcript to a model, and its spend to Revenium, under this profile's consent and credentials, and write into a home this process does not own. So the plugin classifies only sessions of the profile the call runs for: `_module_paths()` (the home `hermes_constants.get_hermes_home()` binds for this call, else the import-time home). `_foreign_profile_for_session` uses `_paths_for_session` (and, for a subagent, its root's) only to detect ownership; a foreign session gets no model call, marker, sentinel, taxonomy growth, job inference or spool record; it logs one INFO line the first time (verdicts cached in a bounded dict, because `post_api_request` fires per API call). Consent is read only from the own state dir. Resolution errors mean "own", so a single-profile install is unaffected. On a multiplexed gateway that means only the default profile's sessions are classified and metered; run one gateway per profile to meter each profile. The module globals, with their `REVENIUM_*` overrides, apply only while the current home is the import-time one. Pinned by `tests/test_profile_binding.py`, `tests/test_bug4_multiplex_paths.py` and `tests/test_marketplace_plugin.py::ClassifierProfileConsentTests`.
 
 **A `CANCELLED` job verdict is re-judged, not latched.** Job inference runs once per root session (`_job_marker_exists` gates it), from `post_llm_call`, so mid-session, and the job prompt makes `CANCELLED` the "uncertain" catch-all. An arc whose work was still running (a subagent mid-flight) was therefore written `CANCELLED` seconds in, and since a `CANCELLED` arc is never evaluated the job shipped with no value. A root session that already has a job marker now goes to `_rejudge_cancelled_jobs` on every trigger, which re-checks each job whose *latest* record is `CANCELLED` with one status-only LLM call (all candidates in one prompt, at most `REJUDGE_MAX_JOBS`; from `post_llm_call` it runs on the user-visible completion path, so a job that stays `CANCELLED` costs that call's latency on every turn until it moves) and appends a new marker for the **same** `agentic_job_id` when the status moves; it never mints an id, because a new id is a new Revenium job. `SUCCESS` and `FAILED` stay latched, the `guardrail-halt-*` cancel `pre_tool_call.sh` writes is a real cancellation and is never re-judged, and a moved status goes through `_persist_job_verdict`, the same path first-pass inference uses (ROI-09 guard order, sidecar before marker, feature-off byte-identity). If an operator `correction` already sits in the job's sidecar the re-judge writes the marker but no new assessment, because the reporter reads the sidecar last-match-wins. On the reporter side the outcome stage reduces `job_outcome_queue` to the latest marker per job id (`_reduce_job_outcome_queue`: greatest marker `ts`, a tie going to the later line); do not push to the queue assuming a job has one marker. A `CANCELLED` outcome that was already ledgered is final. The session-end hooks are triggers like any other: a one-shot `hermes chat -Q` run fires `on_session_end` after the turn (a bounded Hermes hook) and `on_session_finalize` once the transcript is flushed (unbounded), and each re-judges a job still `CANCELLED` against the complete transcript, so a session ends `CANCELLED` only after a re-judge that saw its whole ending. Every re-judge logs one `job re-judge for sid=... verdicts: ...` line, and an answer holding no usable verdict logs a WARNING with the escaped, shortened model text; a re-judge that moved nothing used to leave no trace, which made "it ran and was told no" look like "it never ran". Both first-pass inference and the re-judge clip an over-long transcript head+tail through `_clip_head_tail` (a third head, the rest tail); first-pass inference used to cut `transcript[:6000]`, which dropped the final answer and made `CANCELLED` the answer for most long sessions. The reader (`_read_session_transcript`) cuts every message to 500 characters except the session's last assistant message, which keeps `_FINAL_ASSISTANT_MSG_CHARS` (2500): the delivered result usually sits there, and a 500-character cut of a three-bullet answer made the re-judge call it `FAILED`. The evaluator's prompt clips head+tail through the same helper. A folded job (`_fold_jobs_into_one`) takes its primary arc's status, never demoted by a sibling and never promoted by one, and the re-judge prompt says so when an arc name carries `(also: ...)` or `(+N more)`, so a folded-in goal cannot hold the main goal at `CANCELLED`. Pinned by `tests/test_classifier_premature_cancel.py`, `tests/test_classifier_session_end_rejudge.py` (the session-end hooks, the log lines, the first-pass tail) and `tests/test_classifier_one_job_per_classification.py` (the folded status).
 
@@ -220,7 +224,7 @@ It reads `session_model_usage` from `state.db`, read-only, and ships each row wh
 
 `revenium-aux.ledger` has its own key domain (`AUX:` lines, six-column cumulative identity), deliberately not shared with `revenium-hermes.ledger`. Idempotency is per-column subtraction against the previous cumulative counters, not the main loop's ratio scaling, because the auxiliary row hands over every cumulative column directly. A twelve-hex digest enters `--transaction-id` but never the ledger key.
 
-On a multiplexed host the per-session cache append is gated on `session_markers_dir == MARKERS_DIR`, reusing the existing `resolve_markers_dir` ownership primitive, so N profile processes sharing one `state.db` cannot each ship the same auxiliary row (the T-55-06 fix).
+On a multiplexed host only the process's own sessions reach the auxiliary pass: the main loop skips another profile's sessions before the per-session cache append (gated on `session_markers_dir == MARKERS_DIR`, the T-55-06 fix); the supplement counts a recovered session another profile owns as `not_owned_by_this_profile`; a recovered session whose root another profile owns is skipped in the emit loop and counted in one `Aux rows skipped: not_owned_by_this_profile=N` line. N profile processes sharing one `state.db` therefore cannot each ship the same auxiliary row.
 
 Auxiliary metering defaults to enabled (C-5). Disable it with `REVENIUM_AUX_METERING=disabled` in `${STATE_DIR}/env` or `auxMetering: "disabled"` in `config.json`; the env var wins. When disabled, or when Hermes has no `session_model_usage` table, the install meters byte-identically to before.
 
@@ -258,7 +262,11 @@ Before every release that modifies `SKILL.md`, run the manual halt-check surviva
 
 ### Install and fleet layout
 
-`install.sh` at the repo root copies the bundle to `~/.hermes/skills/revenium/` and hands off to `skills/revenium/scripts/install.sh`, which is the one-command path: preflight tools, configure all four Revenium credentials, install the plugin, register the hooks, create the guardrail rules, install the cron, restart the gateway. Every sub-step is independently invocable and idempotent.
+`install.sh` at the repo root assembles the bundle in a staging dir (`skills/revenium/` plus `installer/*.sh` copied into its `scripts/`), runs the staged installer's `--consent-only` step, copies the staged bundle to `~/.hermes/skills/revenium/` and hands off to the installed `scripts/install.sh` (from `installer/install.sh`), which is the one-command path: preflight tools, configure all four Revenium credentials, install the plugin, register the hooks, create the guardrail rules, install the cron, restart the gateway. Every sub-step is independently invocable and idempotent.
+
+The installers live in `installer/`, not in `skills/revenium/scripts/`, because the catalog installs the skill directory as is and they approve hooks (`hooks_auto_accept`), restart the gateway and put credentials on a `revenium config set` command line. Each one sources `common.sh` from beside itself (an installed bundle) or from `../skills/revenium/scripts/` (a checkout), so `SKILL_DIR` and the registered hook paths are the same either way. Calls into the skill (`consent.sh`, `setup-guardrails.sh`, `hooks-status.sh`, `plugin-status.sh`) go through `${SKILL_DIR}/scripts/`; calls between installers and their uninstall hints go through `${SCRIPT_DIR}/`. Hints inside the catalog tree that name an installer use `installer_hint` in `common.sh`, which prints the clone-install command only when the file exists and otherwise the plugin-path equivalent. A catalog plugin install is configured natively (`hermes plugins enable revenium`, `hermes plugins config revenium`), and tap installs and `hermes skills install` copies carry no installer.
+
+**One profile per process.** Classification, reporting and consent are bound to the profile the process runs in. On a multiplexed gateway the default profile's classifier and cron classify and meter only default-profile sessions; sessions owned by other profiles (or whose root is) are skipped and counted, ledgers untouched: `other-profile N` in `hermes-report.sh`'s Done line, `other-profile-skipped-sessions=N` in `api-event-report.sh`'s, `Other-profile N.` in `tool-event-report.sh`'s. `plugin-status.sh` leaves them out of its liveness sample. Run one gateway per profile to meter each profile. The resolvers remain only to detect ownership (`markers_dir_is_other_profile` in `common.sh` compares a resolver answer with `MARKERS_DIR` after normalising slashes, so a trailing slash in `REVENIUM_STATE_DIR` cannot make the own directory look foreign), and consent is read only from the process's own state dir. Pinned by `tests/test_profile_binding.py`.
 
 Each profile keeps its own home under `~/.hermes/profiles/<name>/`. **Plugin discovery is per-profile**: a plugin present under one profile says nothing about the others. An installed copy may also be out of date. `plugin-status.sh` (run every tick with `--quiet-unchanged`) is alert-only: it reports, never repairs and never restarts the gateway. `hooks-status.sh` covers the equivalent failure where hooks are registered but inert.
 
@@ -501,7 +509,7 @@ protocol works.
 ### Module design
 - One concern per script. `cron.sh` orchestrates; `hermes-report.sh` meters completions; `guardrail-check.sh` evaluates guardrails; `tool-event-report.sh` meters tool events; `setup-guardrails.sh` creates rules; `clear-halt.sh` resets halt; the `install-*` / `uninstall-*` pairs manage one wiring concern each. Don't merge concerns.
 - Sharing happens through `common.sh` or through state files. No script invokes another except through `${SKILL_DIR}/scripts/`.
-- Every new script in `skills/revenium/scripts/` must (a) source `common.sh`, (b) be added to the `expected` list in `tests/test_repository.py::test_expected_files_exist`, (c) ship executable and (d) parse under `bash -n`.
+- Every new script in `skills/revenium/scripts/` must (a) source `common.sh`, (b) be added to the `expected` list in `tests/test_repository.py::test_expected_files_exist`, (c) ship executable and (d) parse under `bash -n`. An installer (anything that approves hooks, restarts the gateway or writes CLI credentials) goes in `installer/` instead, under the same four rules (`INSTALLER / name` in the expected list); repo-wide script invariants iterate both directories.
 <!-- GSD:conventions-end -->
 
 <!-- GSD:architecture-start source:ARCHITECTURE.md -->
@@ -529,7 +537,7 @@ The tables below complement the component and data-flow diagram under "Architect
 | Baseline declarer | Append a job type's pre-AI baseline version and set its declared overhead per unit; suggests figures from the assessments, never applies them; operator-only, never in cron | `skills/revenium/scripts/declare-baseline.sh` |
 | Marker GC | Prune stale marker files by ledger timestamp, falling back to mtime | `skills/revenium/scripts/prune-markers.sh` |
 | Health checks | Report plugin registration and hook registration state | `skills/revenium/scripts/plugin-status.sh`, `hooks-status.sh` |
-| Installers | One-command setup and per-concern install/uninstall | `skills/revenium/scripts/install.sh`, `install-plugin.sh`, `install-hooks.sh`, `install-cron.sh` and their `uninstall-` pairs |
+| Installers | One-command setup and per-concern install/uninstall (clone install only; outside the catalog subdir) | `installer/install.sh`, `install-plugin.sh`, `install-hooks.sh`, `install-cron.sh` and their `uninstall-` pairs |
 | Session-identity sidecars | Walk to the root delegator session; resolve the markers dir owning a session | `skills/revenium/scripts/get-root-session-id.py`, `resolve-markers-dir.py` |
 | Repo invariant tests | File layout, frontmatter, path discipline, shell syntax, marker/taxonomy schemas, split conservation, golden argv, legacy-name guards | `tests/test_repository.py`, `tests/test_compat_v1_4_meta.py` |
 
@@ -548,7 +556,7 @@ The tables below complement the component and data-flow diagram under "Architect
 
 **External integrations**: `~/.hermes/state.db` (read-only), the `revenium` CLI and `hermes send` for operator notices.
 
-**Packaging** at the repo root: `README.md`, `AGENTS.md`, `docs/`, `install.sh`, `tests/`, `assistant-skill/`.
+**Packaging** at the repo root: `README.md`, `AGENTS.md`, `docs/`, `install.sh`, `installer/`, `tests/`, `assistant-skill/`.
 
 ### Data flow
 **Classification (in-session).** Session ends or a turn completes → plugin hook → transcript read from `state.db` → auxiliary LLM → label validated against the taxonomy → `GUARDRAIL` + `CHAT` marker pair written under one lock → `.ready/<sid>` sentinel touched.
@@ -568,7 +576,7 @@ The tables below complement the component and data-flow diagram under "Architect
 
 **The `.ready` sentinel plus settle window** gates metering until a session's classification has landed, with an age-based fallback for installs that have no plugin.
 
-**Per-session path resolution**: `_paths_for_session` (Python) and `resolve_markers_dir` (bash sidecar) independently resolve the state dir that owns an `agent:<profile>:…` session, so a multiplexed gateway writes each profile's markers to that profile's home.
+**Ownership detection, one profile per process**: `_paths_for_session` (Python) and `resolve_markers_dir` (bash sidecar) independently resolve the state dir that owns a session (its `sessions.profile_name` row, else the `agent:<profile>:…` namespace). They no longer route writes: a session (or a session whose root) that resolves to another profile's home is skipped by the classifier and every reporter and counted; its ledgers stay untouched.
 
 **Halt-transition detection**: compare the prior `halted` from the existing status file against this run's rule state. New transition → record `haltedAt`, notify. Existing → carry forward. Clearing is never automatic.
 
@@ -577,8 +585,8 @@ The tables below complement the component and data-flow diagram under "Architect
 ### Entry points
 | Entry point | Trigger | Responsibility |
 |-------------|---------|----------------|
-| `install.sh` (repo root) | human, after clone | copy the bundle, then delegate to the bundled installer |
-| `skills/revenium/scripts/install.sh` | human | credentials, plugin, hooks, rules, cron, gateway restart |
+| `install.sh` (repo root) | human, after clone | assemble the bundle from `skills/revenium/` and `installer/`, copy it, then delegate to the bundled installer |
+| `installer/install.sh` (installed as `scripts/install.sh` by a clone install) | human | credentials, plugin, hooks, rules, cron, gateway restart |
 | `scripts/cron.sh` | per-minute crontab entry | lock, rotate, migrate, then the seven stages |
 | `scripts/hermes-report.sh` | cron or direct | completion metering + agentic jobs |
 | `scripts/guardrail-check.sh` | cron or direct | guardrail state + halt notification |

@@ -481,6 +481,10 @@ class AttributionGateTests(unittest.TestCase):
         self.assertIn('basis=cli-unsupported', h.log())
 
     def test_separate_profiles_use_the_owning_profiles_markers(self):
+        # Inverted by the third catalog review (one profile per process): this
+        # used to ship ROOT_SID's event with p2's job. ROOT_SID belongs to p2,
+        # so this profile's reporter now never ships, ledgers or attributes it
+        # (neither to P2_JOB nor to the process-level decoy); it is counted.
         h = Harness(self)
         ts_job = h.now - 500
         p2_markers = os.path.join(h.hh, 'profiles', 'p2', 'state', 'revenium', 'markers')
@@ -496,7 +500,9 @@ class AttributionGateTests(unittest.TestCase):
         h.write_spool(other, [h.event(other, 'tc2', ts_job - 5)])
         h.run()
         got = {f['--trace-id']: f.get('--workflow-id') for f in h.flags()}
-        self.assertEqual(got, {ROOT_SID: 'P2_JOB', other: 'OTHER_JOB'})
+        self.assertEqual(got, {other: 'OTHER_JOB'})
+        self.assertFalse([l for l in h.ledger() if l.startswith('TOOL:%s:' % ROOT_SID)], h.ledger())
+        self.assertIn('Other-profile 1.', h.log())
 
     @unittest.skipUnless(os.path.exists('/bin/bash'), '/bin/bash not present')
     def test_root_known_job_under_system_bash(self):

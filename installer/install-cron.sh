@@ -2,8 +2,19 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The catalog subdir (skills/revenium) must not ship installers, so a checkout
+# keeps them in installer/ and reaches the skill's common.sh from there; an
+# installed bundle carries them next to it.
+if [[ -f "${SCRIPT_DIR}/common.sh" ]]; then
+  REVENIUM_COMMON_SH="${SCRIPT_DIR}/common.sh"
+elif [[ -f "${SCRIPT_DIR}/../skills/revenium/scripts/common.sh" ]]; then
+  REVENIUM_COMMON_SH="${SCRIPT_DIR}/../skills/revenium/scripts/common.sh"
+else
+  echo "ERROR: common.sh not found at ${SCRIPT_DIR}/common.sh or ${SCRIPT_DIR}/../skills/revenium/scripts/common.sh" >&2
+  exit 1
+fi
 # shellcheck source=/dev/null
-source "${SCRIPT_DIR}/common.sh"
+source "${REVENIUM_COMMON_SH}"
 
 # Argument parsing.
 # --interval-seconds N : run the metering pipeline every N seconds within
@@ -251,7 +262,7 @@ for t in "${TARGETS[@]}"; do
       ALREADY_MSGS+=("")
       ALREADY_MSGS+=("ℹ --interval-seconds was supplied but the existing entry was left in place.")
       ALREADY_MSGS+=("  Re-run with --force to replace it:")
-      ALREADY_MSGS+=("    bash ${SKILL_DIR}/scripts/install-cron.sh --interval-seconds ${INTERVAL_SECONDS} --force")
+      ALREADY_MSGS+=("    bash ${SCRIPT_DIR}/install-cron.sh --interval-seconds ${INTERVAL_SECONDS} --force")
     fi
     continue
   fi
@@ -282,4 +293,4 @@ fi
 echo ""
 echo "To view all metering lines:  crontab -l | grep hermes-revenium-metering"
 echo "To run manually:             bash ${CRON_SCRIPT}"
-echo "To uninstall (all profiles): bash ${SKILL_DIR}/scripts/uninstall-cron.sh"
+echo "To uninstall (all profiles): bash ${SCRIPT_DIR}/uninstall-cron.sh"

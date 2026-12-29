@@ -53,7 +53,7 @@ You'll need [Hermes Agent](https://hermes-agent.nousresearch.com/docs/), Git, Ba
 
 These commands target the default profile. Run both in the same shell with `HERMES_HOME` unset or set to `"$HOME/.hermes"`. Otherwise the default installer can replace a named profile's plugin. For [multiple profiles](docs/fleet.md), pass `--profile <name>` for each or `--all-profiles` to the second command.
 
-The first command downloads the repository. The second copies the skill into `~/.hermes/skills/revenium/` and starts interactive setup, including consent. Review [what leaves the host](#what-leaves-the-host) before you run it. The installer configures credentials and budget rules, installs the classifier and shell hooks, schedules a worker every minute and attempts to restart the gateway. If you specify an API URL, include `/profitstream`. Without a terminal, pass your answers with `--grant` and `--deny` ([installation](docs/installation.md#set-up-guardrails-cron-and-hooks)).
+The first command downloads the repository. The second copies the skill, together with the installers from the repository's `installer/` directory, into `~/.hermes/skills/revenium/` and starts interactive setup, including consent. Review [what leaves the host](#what-leaves-the-host) before you run it. The installer configures credentials and budget rules, installs the classifier and shell hooks, schedules a worker every minute and attempts to restart the gateway. If you specify an API URL, include `/profitstream`. Without a terminal, pass your answers with `--grant` and `--deny` ([installation](docs/installation.md#set-up-guardrails-cron-and-hooks)).
 
 ```bash
 git clone --depth 1 https://github.com/revenium/hermes-revenium.git ~/hermes-revenium
@@ -109,7 +109,7 @@ With classification on, session excerpts go to your configured model provider to
 
 ## What's actually installed
 
-The [native plugin](skills/revenium/README.md) runs its hooks and worker inside Hermes. It doesn't add a crontab entry or register separate shell hooks. Its worker stops when Hermes exits.
+The [native plugin](skills/revenium/README.md) runs its hooks and worker inside Hermes. It doesn't add a crontab entry or register separate shell hooks. Its worker stops when Hermes exits. The plugin directory carries no installer, so enabling it never approves hooks, restarts the gateway or writes CLI credentials.
 
 The [skill installer](docs/installation.md) installs the [classifier](skills/revenium/plugins/revenium-classifier/README.md), shell hooks and a cron job. The classifier alone can't report usage or enforce budgets.
 

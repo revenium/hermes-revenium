@@ -93,6 +93,8 @@ Each profile has its own settings, credentials and state. On a shared gateway, e
 
 ## With the skill install
 
+This directory carries no installer. A clone install from the repository runs its root `install.sh`, which adds the legacy installers from the repository's `installer/` directory to `~/.hermes/skills/revenium/scripts/`. Enabling the plugin never approves hooks, restarts the gateway or writes CLI credentials.
+
 The plugin checks `config.yaml` and shell hook approvals before deferring to a matching skill hook. A comment mentioning a script doesn't count. An enabled `revenium-classifier` handles classification. A recent crontab heartbeat keeps the plugin from running the same reporting job.
 
 The installer's consent remains in force until you run `hermes revenium consent adopt`. This copies the six settings without changing your answers. To return control to the installer, use `--force-installer` with `consent.sh` or `install.sh`. See [upgrading](https://github.com/revenium/hermes-revenium/blob/main/docs/upgrading.md).

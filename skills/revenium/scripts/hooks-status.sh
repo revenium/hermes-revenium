@@ -49,7 +49,7 @@ done
 if ! ${registered_ok}; then
   echo
   echo "Hooks are not (fully) registered yet. Run:"
-  echo "  bash ${SCRIPT_DIR}/install-hooks.sh"
+  echo "  $(installer_hint install-hooks.sh)"
   exit 1
 fi
 

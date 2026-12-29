@@ -47,7 +47,7 @@ During a nine-day outage the bundled source directory still looked "present". `p
 
 | Exit code | Meaning | Next step |
 |-----------|---------|-----------|
-| `1` | The plugin is missing, absent from `plugins.enabled` or lacks `classifyTasks` consent. | Check consent first. To repair a missing classifier in a skill install, run `bash ~/.hermes/skills/revenium/scripts/install-plugin.sh`. For the catalog plugin, check `hermes revenium status`. |
+| `1` | The plugin is missing, absent from `plugins.enabled` or lacks `classifyTasks` consent. | Check consent first. To repair a missing classifier in a clone install, run `bash ~/.hermes/skills/revenium/scripts/install-plugin.sh`. For the catalog plugin, check `hermes revenium status`. |
 | `2` | The plugin is registered but recent sessions lack the expected sentinels (`stalled`). | Check consent and restart the serving process if necessary. End a new session and rerun `plugin-status.sh`. |
 | `0` | The plugin is registered and either idle or firing. | Check the affected session. An idle process does not prove the hook ran. |
 
@@ -90,9 +90,11 @@ Each profile has its own `~/.hermes/profiles/<name>/` home. Check the wrapper th
 Both must resolve to the same `markers/` directory for that session.
 
 Check `HERMES_HOME`/`REVENIUM_STATE_DIR` inside the profile's gateway process.
-If one gateway serves multiple profiles through namespaced session ids, check
-`gateway.multiplex_profiles` across the fleet. Multiplexing changes how Hermes
-resolves paths and makes mismatches more likely.
+If one gateway serves multiple profiles, check `gateway.multiplex_profiles`
+across the fleet. A multiplexed gateway classifies and meters only its default
+profile's sessions and skips the rest (`other-profile N` in the reporter's Done
+line), so a named profile served that way has no markers at all. Run one
+gateway per profile instead.
 
 ### A recorded deployment assumption, not a supported configuration
 

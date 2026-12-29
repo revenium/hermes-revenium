@@ -14,6 +14,13 @@ cron entries and to individual approved Revenium shell hooks without matchers.
 
 The plugin checks consent on every hook, even with cached credentials. Installer
 `consent.json` decisions stand until `hermes revenium consent adopt`.
+
+Each process handles one profile. The classifier, the hooks' spool and every reporter
+work only on sessions of the profile the process runs in, and consent comes only from that
+profile's state. On a gateway that serves several profiles, sessions owned by another
+profile (and their subagents) are skipped: no model call, no marker, nothing reported, no
+ledger line. The reporters count them in their Done lines. Run one gateway per profile to
+meter each one. See [Fleet](fleet.md#deployment-modes).
 See [What's actually installed](../README.md#whats-actually-installed).
 
 ## Token metering with task-type classification
@@ -240,7 +247,7 @@ exits 0 on internal errors so logging failures don't block the agent. With repor
 
 ## Guardrail enforcement
 
-`install-hooks.sh` registers three shell hooks. Approve them in `hermes chat`.
+In a clone install, `install-hooks.sh` registers three shell hooks. Approve them in `hermes chat`.
 `uninstall-hooks.sh` removes them. With enforcement enabled, `guardrail-check.sh`
 refreshes `guardrail-status.json` each tick. `pre_llm_call` and `pre_tool_call`
 check it before calls and can't interrupt work in progress.

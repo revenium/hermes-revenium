@@ -33,8 +33,8 @@ python3 -m unittest tests.test_repository.RepositoryTests.test_runtime_paths_are
 ```
 
 To test the skill installer on a disposable host, unset `HERMES_HOME` and run
-this from your clone. It copies `skills/revenium/` into `~/.hermes/skills/revenium/`
-and runs the bundled installer. Setup can change credentials, budget rules, hooks
+this from your clone. It copies `skills/revenium/` and the installers in
+`installer/` into `~/.hermes/skills/revenium/` and runs the bundled installer. Setup can change credentials, budget rules, hooks
 and the crontab. It also attempts to restart the gateway.
 
 ```bash
@@ -80,6 +80,14 @@ For each new script in `skills/revenium/scripts/`:
 2. Add the script to `expected` in `tests/test_repository.py::test_expected_files_exist`.
 3. Set the executable bit.
 4. Check the syntax with `bash -n`.
+
+An installer, meaning anything that approves hooks, restarts the gateway or writes
+CLI credentials, goes in `installer/` instead. The catalog installs
+`skills/revenium/` as is and must not carry that code;
+`tests/test_catalog_tree_excludes_installers.py` enforces it. Installers find
+`common.sh` beside themselves in an installed bundle or in
+`../skills/revenium/scripts/` from a checkout, and the root `install.sh` copies
+them into the bundle's `scripts/`. List them as `INSTALLER / name` in `expected`.
 
 ## Hermes' plugin surface
 

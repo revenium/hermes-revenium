@@ -20,6 +20,11 @@ from tests._compat_helpers import build_state_db, seed_user_ids
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / "skills" / "revenium"
 SCRIPTS = SKILL / "scripts"
+# The legacy installers live outside the catalog subdir; a clone install puts
+# them back next to common.sh in the installed bundle.
+INSTALLER = ROOT / "installer"
+MOVED_INSTALLERS = {"install.sh", "install-hooks.sh", "install-cron.sh", "install-plugin.sh",
+                    "uninstall-hooks.sh", "uninstall-cron.sh"}
 ALL = {"collectUsage": True, "classifyTasks": True, "reportToRevenium": True, "attributeSubscribers": True,
        "enforceBudgets": True, "estimateJobValue": False}
 NONE = {name: False for name in ALL}
@@ -58,7 +63,8 @@ class ScriptHarness(unittest.TestCase):
         (self.state / "consent.json").write_text(json.dumps(record))
 
     def run_script(self, name, stdin="", args=(), **env):
-        return subprocess.run(["bash", str(SCRIPTS / name), *args], input=stdin, capture_output=True,
+        script = (INSTALLER if name in MOVED_INSTALLERS else SCRIPTS) / name
+        return subprocess.run(["bash", str(script), *args], input=stdin, capture_output=True,
                               text=True, env=self.env(**env), timeout=120)
 
     def cli_calls(self):
@@ -361,8 +367,10 @@ class InstallerConsentTests(ScriptHarness):
 
     def test_the_fleet_consent_loop_leaves_stdin_to_consent_sh_so_it_can_prompt(self):
         self.make_profiles()
-        scripts = self.tmp / "scripts-copy"
+        scripts = self.tmp / "bundle-copy" / "scripts"
         shutil.copytree(SCRIPTS, scripts)
+        for installer in INSTALLER.glob("*.sh"):
+            shutil.copy2(installer, scripts / installer.name)
         seen = self.tmp / "stdin-seen"
         (scripts / "consent.sh").write_text(
             f'#!/bin/bash\nprintf "%s|%s\\n" "${{HERMES_HOME##*/}}" "$(cat)" >> "{seen}"\n')
@@ -396,6 +404,7 @@ class InstallerConsentTests(ScriptHarness):
     def test_bootstrap_without_a_runtime_records_nothing_and_leaves_the_installed_skill(self):
         repo = self.tmp / "repo"
         shutil.copytree(SKILL, repo / "skills" / "revenium", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(INSTALLER, repo / "installer")
         git = ["git", "-c", "user.email=t@example.invalid", "-c", "user.name=t", "-c", "init.defaultBranch=main"]
         for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "rc"]):
             subprocess.run([*git, *args], cwd=repo, check=True, capture_output=True)

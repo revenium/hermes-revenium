@@ -17,9 +17,11 @@ git clone --depth 1 https://github.com/revenium/hermes-revenium.git ~/hermes-rev
 bash ~/hermes-revenium/install.sh
 ```
 
-The installer copies the skill into `~/.hermes/skills/revenium/` and runs the bundled `scripts/install.sh`. For the default profile, it prompts in your terminal for consent and credentials, configures budget rules, installs the classifier and shell hooks, schedules cron and tries to restart the gateway. Pass [installer flags](#set-up-guardrails-cron-and-hooks) to the second command. It replaces the skill directory, so back up host-only scripts outside `~/.hermes/skills/` first. For an existing install, see [Upgrading](upgrading.md).
+The installer copies the skill, together with the installers from the repository's `installer/` directory, into `~/.hermes/skills/revenium/` and runs `scripts/install.sh` from there. For the default profile, it prompts in your terminal for consent and credentials, configures budget rules, installs the classifier and shell hooks, schedules cron and tries to restart the gateway. Pass [installer flags](#set-up-guardrails-cron-and-hooks) to the second command. It replaces the skill directory, so back up host-only scripts outside `~/.hermes/skills/` first. For an existing install, see [Upgrading](upgrading.md).
 
 `hermes skills install` ships only `SKILL.md` and its references, not the runtime. Its `references/bootstrap.sh` runs an installer that is already present and never downloads one.
+
+The installers (`install.sh`, `install-hooks.sh`, `install-cron.sh`, `install-plugin.sh` and the two `uninstall-` scripts) are not part of `skills/revenium/`, so the plugin catalog, tap installs and `hermes skills install` copies never carry them. Only this clone install puts them in `~/.hermes/skills/revenium/scripts/`. From a checkout you can also run them in place, for example `bash installer/install-hooks.sh`.
 
 ### What the security scanner reports
 

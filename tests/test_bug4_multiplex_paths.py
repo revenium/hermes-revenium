@@ -23,10 +23,12 @@ the redirect, the default/absent-profile fail-open, and the nesting guard.
 These tests pin: (1) _paths_for_session redirects a session whose row's
 profile_name names an existing profile home, and falls back to the module
 paths otherwise (default profile, no profile_name, or profile home absent —
-the one-process-per-profile case); (2) a marker written for such a session
-lands under the OWNING profile's markers dir, not the default home's.
+the one-process-per-profile case); (2) since the third catalog review (one
+profile per process) such a session is only DETECTED by that resolution:
+the classifier writes no marker for it in either home.
 """
 import importlib
+import json
 import os
 import shutil
 import sqlite3
@@ -147,29 +149,42 @@ class TestBug4MultiplexPaths(unittest.TestCase):
         p = self.classifier._paths_for_session(sid)
         self.assertEqual(Path(p.markers_dir), Path(mod.markers_dir))
 
-    def test_marker_lands_in_owning_profile_dir(self):
-        # Phase 59 (D-18): the nesting guard and the marker-routing proof
-        # now start from a row-carried profile_name.
+    def test_marker_never_lands_for_another_profiles_session(self):
+        # Inverted by the third catalog review (one profile per process);
+        # formerly test_marker_lands_in_owning_profile_dir, which asserted that
+        # this (default-profile) process wrote gtm's marker pair and job marker
+        # into gtm's home. Same fixture: a row-carried profile_name naming the
+        # existing gtm home. The classifier pipeline now leaves gtm's session
+        # to gtm's own process: no model call and no marker in either home.
+        # _paths_for_session still resolves gtm's dirs (pinned above), because
+        # that resolution is how the session is recognised as foreign.
         sid = "sess-42"
         self._seed_profile_name(os.path.join(self.dh, "state.db"), sid, "gtm")
-        p = self.classifier._paths_for_session(sid)
-        self.classifier._write_marker_pair(sid, "code_review", p)
+        # gtm's own home grants every capability, so only the profile rule,
+        # not a missing consent record there, can keep its session unclassified.
+        with open(os.path.join(self.gtm, "state", "revenium", "consent.json"), "w") as fh:
+            json.dump({k: True for k in (
+                "collectUsage", "classifyTasks", "reportToRevenium",
+                "attributeSubscribers", "enforceBudgets", "estimateJobValue")}, fh)
+        calls = []
+
+        def _llm(**kwargs):
+            calls.append(kwargs)
+            return {"choices": [{"message": {"content": "code_review"}}]}
+
+        self.classifier.call_llm = _llm
+        self.classifier.run_classification(
+            session_id=sid, message="please review this diff",
+            response="reviewed, two issues found")
 
         profile_marker = Path(self.gtm) / "state" / "revenium" / "markers" / f"{sid}.jsonl"
         default_marker = Path(self.dh) / "state" / "revenium" / "markers" / f"{sid}.jsonl"
-        self.assertTrue(profile_marker.is_file(),
-                        "marker did not land under the owning profile's dir")
+        self.assertFalse(profile_marker.exists(),
+                         "this process wrote into another profile's home")
         self.assertFalse(default_marker.exists(),
-                         "BUG-4 REGRESSION: marker leaked into the default home's dir")
-        # And a job marker too.
-        self.classifier._write_job_marker(
-            sid, {"agentic_job_id": "j1", "job_name": "n", "job_type": "review",
-                  "status": "SUCCESS", "failure_reason": ""}, p)
-        self.assertIn("kind", profile_marker.read_text())
-        # The sentinel dir __init__._write_sentinel uses is exactly this value —
-        # asserted in test_namespaced_session_redirects_to_profile_home — so the
-        # sentinel lands under the owning profile's .ready dir too.
-
+                         "another profile's session was classified into this home")
+        self.assertEqual(calls, [], "a model call was made for another profile's session")
+        self.assertEqual(self.classifier._foreign_profile_for_session(sid), "gtm")
 
 if __name__ == "__main__":
     unittest.main()
