@@ -555,8 +555,14 @@ def _walk_to_root_session(sid: str, max_depth: int = 10, paths: "_Paths | None" 
 # per (own state dir, session) instead of re-reading state.db on every call.
 # Bounded and cleared when full: a long-lived gateway sees an unbounded number
 # of sessions, and a cleared entry only costs one more lookup.
+# Only a "foreign" verdict is certain: the resolvers fail open to this
+# profile's paths on a locked or unreadable state.db, so an "own" verdict may
+# be that fallback. Cached forever, it would keep classifying another
+# profile's session under this profile's consent after the database recovers.
+# An "own" verdict therefore expires after _OWN_VERDICT_TTL_SECONDS.
 _FOREIGN_VERDICTS: dict = {}
 _FOREIGN_VERDICTS_MAX = 4096
+_OWN_VERDICT_TTL_SECONDS = 60.0
 
 
 def _foreign_profile_for_session(session_id) -> "str | None":
@@ -577,8 +583,11 @@ def _foreign_profile_for_session(session_id) -> "str | None":
         sid = str(session_id)
         own = _module_paths()
         key = (str(own.state_dir), sid)
-        if key in _FOREIGN_VERDICTS:
-            return _FOREIGN_VERDICTS[key]
+        cached = _FOREIGN_VERDICTS.get(key)
+        if cached is not None:
+            verdict, expires_at = cached
+            if expires_at is None or time.monotonic() < expires_at:
+                return verdict
         verdict = None
         if _paths_for_session(sid).state_dir != own.state_dir:
             verdict = _profile_name_for_session(sid) or "another profile"
@@ -588,7 +597,10 @@ def _foreign_profile_for_session(session_id) -> "str | None":
                 verdict = _profile_name_for_session(root) or "another profile"
         if len(_FOREIGN_VERDICTS) >= _FOREIGN_VERDICTS_MAX:
             _FOREIGN_VERDICTS.clear()
-        _FOREIGN_VERDICTS[key] = verdict
+        _FOREIGN_VERDICTS[key] = (
+            verdict,
+            None if verdict else time.monotonic() + _OWN_VERDICT_TTL_SECONDS,
+        )
         if verdict:
             logger.info(
                 "revenium-classifier: skipping sid=%s owned by profile %r; this "

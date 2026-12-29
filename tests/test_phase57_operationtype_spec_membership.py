@@ -859,11 +859,14 @@ class SoleOtherEmitterTests(unittest.TestCase):
         # Profile binding (2026-12-29): the other-profile skips added ahead
         # of each site shift all four: 2399->2421, 5990->6080, 6353->6443;
         # api-event-report.sh 2279->2284. Same four values. Pure shift.
+        # All-deferred aux pass (2026-12-29): the deferred branch now runs
+        # the auxiliary pass before returning (+5 above the per-marker and
+        # markerless sites): 6080->6085, 6443->6448. Pure shift.
         found_locations = {(f, l) for f, l, _v in found}
         expected_locations = {
             ('hermes-report.sh', 2421),
-            ('hermes-report.sh', 6080),
-            ('hermes-report.sh', 6443),
+            ('hermes-report.sh', 6085),
+            ('hermes-report.sh', 6448),
             ('api-event-report.sh', 2284),
         }
         self.assertEqual(

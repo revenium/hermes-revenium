@@ -30,8 +30,9 @@ this repository.
 - The setup check in `SKILL.md` applies only to requests about Revenium. It used to tell the
   agent to stop all work until setup was done.
 - A failed report line no longer prints the full command. The CLI output in it is cut to its
-  first line and 300 characters, with email addresses masked, so a CLI that echoes the
-  request back cannot copy subscriber emails, session titles or keys into the log.
+  first line and 300 characters, with email addresses masked. That limits what a CLI that
+  echoes the request back can copy into the log; a short title or key on that first line
+  still lands there.
 - The six legacy installers (`install.sh`, `install-hooks.sh`, `install-cron.sh`,
   `install-plugin.sh`, `uninstall-hooks.sh` and `uninstall-cron.sh`) moved from
   `skills/revenium/scripts/` to a new `installer/` directory, so the catalog subdir no longer

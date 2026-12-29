@@ -19,7 +19,9 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -207,6 +209,19 @@ class ClassifierSkipsOtherProfilesTests(unittest.TestCase):
         self.assertEqual(self.llm.calls, 0)
         self._assert_nothing_written('default-1')
 
+    def test_an_own_verdict_from_an_unreadable_db_is_not_kept(self):
+        """The resolvers fail open to this profile when state.db cannot be
+        read, so the "own" answer they give then must expire: once the
+        database is readable again the alpha session is found foreign."""
+        db = os.path.join(self.hh, 'state.db')
+        away = db + '.away'
+        os.rename(db, away)
+        self.assertIsNone(self.clf._foreign_profile_for_session('alpha-root-1'))
+        os.rename(away, db)
+        later = time.monotonic() + self.clf._OWN_VERDICT_TTL_SECONDS + 1
+        with mock.patch.object(self.clf.time, 'monotonic', return_value=later):
+            self.assertEqual(self.clf._foreign_profile_for_session('alpha-root-1'), 'alpha')
+
     def test_single_profile_install_is_unaffected(self):
         """No profiles/ dir and no profile_name column: the gate never fires."""
         shutil.rmtree(os.path.join(self.hh, 'profiles'))
@@ -349,6 +364,20 @@ class HermesReportSkipsOtherProfilesTests(unittest.TestCase):
         done = [l for l in self._log().splitlines() if '=== Done.' in l]
         self.assertEqual(len(done), 2, done)
         self.assertTrue(all('other-profile 2. ===' in l for l in done), done)
+
+    def test_own_aux_ships_when_every_main_session_is_foreign(self):
+        """def-1 made no main-loop call, only an auxiliary one, so every
+        positive-token session belongs to alpha. Filtering those out must not
+        end the tick before the auxiliary pass ships def-1's row."""
+        conn = sqlite3.connect(self.db)
+        conn.execute("UPDATE sessions SET input_tokens = 0, output_tokens = 0 WHERE id = 'def-1'")
+        conn.commit()
+        conn.close()
+        self._tick()
+        auxes = [l for l in self._meter_lines() if 'claude-haiku-4-5' in l]
+        self.assertEqual(len([l for l in auxes if 'def-1' in l]), 1, self._meter_lines())
+        self._assert_nothing_for_alpha()
+        self.assertIn('other-profile 2 skipped', self._log())
 
     def test_single_profile_install_ships_everything(self):
         """No alpha home: the same rows are this process's, as before."""

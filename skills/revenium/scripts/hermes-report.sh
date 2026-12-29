@@ -3662,6 +3662,11 @@ PY
     else
       info "All candidate sessions deferred — awaiting plugin sentinels."
     fi
+    # Same reason as the empty-query branch: an own session with auxiliary
+    # calls but no main-loop tokens is never a candidate here, so returning
+    # first would leave its auxiliary usage unreported for as long as every
+    # positive-token session is held or owned by another profile.
+    report_auxiliary_usage ""
     return
   fi
 
