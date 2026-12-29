@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-BUNDLED = ROOT / 'skills' / 'revenium' / 'scripts' / 'install.sh'
+BUNDLED = ROOT / 'installer' / 'install.sh'
 ROOT_INSTALLER = ROOT / 'install.sh'
 
 
@@ -168,7 +168,10 @@ class TaxonomySeedingTests(unittest.TestCase):
         whole-bundle copy is the only way a skill install gets them: every seed must
         sit in the bundle it copies."""
         text = (ROOT / 'install.sh').read_text()
-        self.assertIn('cp -R "${REPO_ROOT}/skills/revenium" "${TARGET_DIR}"', text)
+        # The bundle is assembled in a staging dir (skills/revenium plus
+        # installer/), then the staged copy is what lands in TARGET_DIR.
+        self.assertIn('cp -R "${REPO_ROOT}/skills/revenium" "${STAGE}/revenium"', text)
+        self.assertIn('cp -R "${STAGE}/revenium" "${TARGET_DIR}"', text)
         for name in ('task-taxonomy.json', 'job-taxonomy.json', 'role-taxonomy.json'):
             self.assertTrue((ROOT / 'skills' / 'revenium' / name).is_file(), name)
 

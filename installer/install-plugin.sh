@@ -12,8 +12,19 @@ set -euo pipefail
 # script is the equivalent for tap / hermes-skills-install operators.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The catalog subdir (skills/revenium) must not ship installers, so a checkout
+# keeps them in installer/ and reaches the skill's common.sh from there; an
+# installed bundle carries them next to it.
+if [[ -f "${SCRIPT_DIR}/common.sh" ]]; then
+  REVENIUM_COMMON_SH="${SCRIPT_DIR}/common.sh"
+elif [[ -f "${SCRIPT_DIR}/../skills/revenium/scripts/common.sh" ]]; then
+  REVENIUM_COMMON_SH="${SCRIPT_DIR}/../skills/revenium/scripts/common.sh"
+else
+  echo "ERROR: common.sh not found at ${SCRIPT_DIR}/common.sh or ${SCRIPT_DIR}/../skills/revenium/scripts/common.sh" >&2
+  exit 1
+fi
 # shellcheck source=/dev/null
-source "${SCRIPT_DIR}/common.sh"
+source "${REVENIUM_COMMON_SH}"
 
 # Argument parsing.
 #   --dry-run     Print every fs/yaml operation that would be performed without
@@ -250,7 +261,7 @@ PY
   fi
 
   echo "✓ Post-install assertion passed: ${PLUGIN_NAME} is placed at ${PLUGIN_DEST} and enabled in ${HOOKS_CONFIG_FILE}."
-  echo "  Next: run ${SCRIPT_DIR}/plugin-status.sh for runtime (gateway-load) confirmation —"
+  echo "  Next: run ${SKILL_DIR}/scripts/plugin-status.sh for runtime (gateway-load) confirmation —"
   echo "  placement and enablement are proven here; gateway load is not."
 fi
 

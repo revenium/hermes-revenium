@@ -66,8 +66,19 @@ set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEFER_STATE_DIRS=true
+# The catalog subdir (skills/revenium) must not ship installers, so a checkout
+# keeps them in installer/ and reaches the skill's common.sh from there; an
+# installed bundle carries them next to it.
+if [[ -f "${SCRIPT_DIR}/common.sh" ]]; then
+  REVENIUM_COMMON_SH="${SCRIPT_DIR}/common.sh"
+elif [[ -f "${SCRIPT_DIR}/../skills/revenium/scripts/common.sh" ]]; then
+  REVENIUM_COMMON_SH="${SCRIPT_DIR}/../skills/revenium/scripts/common.sh"
+else
+  echo "ERROR: common.sh not found at ${SCRIPT_DIR}/common.sh or ${SCRIPT_DIR}/../skills/revenium/scripts/common.sh" >&2
+  exit 1
+fi
 # shellcheck source=/dev/null
-source "${SCRIPT_DIR}/common.sh"
+source "${REVENIUM_COMMON_SH}"
 
 ensure_path
 
@@ -126,7 +137,7 @@ die()  { echo "" >&2; echo "  ✗ $*" >&2; exit 1; }
 # silently stop a working one. So every target profile gets an explicit
 # answer here, or the installer stops while the old scripts still run.
 ensure_consent() {
-  local consent_cmd=(bash "${SCRIPT_DIR}/consent.sh" ensure ${CONSENT_FLAGS[@]+"${CONSENT_FLAGS[@]}"})
+  local consent_cmd=(bash "${SKILL_DIR}/scripts/consent.sh" ensure ${CONSENT_FLAGS[@]+"${CONSENT_FLAGS[@]}"})
   [[ "${NON_INTERACTIVE}" == "true" ]] && consent_cmd+=(--no-prompt)
   if [[ "${REVENIUM_FLEET_CHILD:-}" != "1" ]] \
      && { [[ "${ALL_PROFILES}" == "true" ]] || (( ${#SELECTED_PROFILES[@]} > 0 )); }; then
@@ -364,7 +375,7 @@ if [[ "${REVENIUM_FLEET_CHILD:-}" != "1" ]] \
     echo "ℹ Guardrail budget rules were NOT created per profile (fleet mode skips"
     echo "  interactive prompts). Set them per profile with a distinct agent scope, e.g.:"
     echo "    HERMES_HOME=~/.hermes/profiles/<name> REVENIUM_AGENT_NAME=Hermes-<name> \\"
-    echo "      bash ${SCRIPT_DIR}/setup-guardrails.sh --interactive"
+    echo "      bash ${SKILL_DIR}/scripts/setup-guardrails.sh --interactive"
     echo ""
   fi
   echo "✅ Fleet install complete."
@@ -455,7 +466,7 @@ elif rules_already_configured; then
   ok "config.json already has ruleIds (run setup-guardrails.sh --interactive to change)"
 else
   step "Creating Revenium guardrail budget rules"
-  gr_cmd=(bash "${SCRIPT_DIR}/setup-guardrails.sh")
+  gr_cmd=(bash "${SKILL_DIR}/scripts/setup-guardrails.sh")
   if [[ -n "${HARD_LIMIT}" && -n "${PERIOD}" ]]; then
     gr_cmd+=(--hard-limit "${HARD_LIMIT}" --period "${PERIOD}")
   else
@@ -533,4 +544,4 @@ fi
 echo ""
 echo "✅ Revenium skill installed and wired up."
 echo "   Start a Hermes session ('hermes chat'); on first use, approve the revenium hooks when prompted."
-echo "   Diagnose anytime: bash ${SCRIPT_DIR}/hooks-status.sh"
+echo "   Diagnose anytime: bash ${SKILL_DIR}/scripts/hooks-status.sh"

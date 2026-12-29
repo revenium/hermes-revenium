@@ -2290,12 +2290,34 @@ PY
   # with no auxiliary rows, spawns nothing.
   local _aux_trace_name_memo_root="" _aux_trace_name=""
   local _aux_parent_memo_sid="" _aux_parent_txn=""
+  local _aux_root_memo_root="" _aux_root_markers_dir="${MARKERS_DIR}" _aux_root_not_owned_count=0
   while IFS='|' read -r s_sid s_model s_billing s_base_url s_mode s_task label is_unclassified \
     d_apic d_in d_out d_cr d_cw d_cost cum_group cum_total \
     req_time resp_time dur_ms orig_sid digest \
     ctx_root_sid ctx_root_agent ctx_root_trace ctx_aux_job ctx_source ctx_subscriber_key \
     aux_window_end; do
     [[ -z "${s_sid}" ]] && continue
+
+    # One profile per process: the supplement above already drops a session
+    # another profile owns, but a recovered session whose ROOT another profile
+    # owns belongs to that profile's trace and job, so it is skipped too: no
+    # CLI call, no ledger line, counted once after the loop. Resolved once per
+    # root, and not at all for a root session itself, whose ownership the main
+    # loop or the supplement already settled; the --trace-name lookup below
+    # reuses the same directory.
+    if [[ -n "${ctx_root_sid}" && "${ctx_root_sid}" != "${_aux_root_memo_root}" ]]; then
+      _aux_root_memo_root="${ctx_root_sid}"
+      if [[ "${ctx_root_sid}" == "${orig_sid}" ]]; then
+        _aux_root_markers_dir="${MARKERS_DIR}"
+      else
+        _aux_root_markers_dir="$(resolve_markers_dir "${ctx_root_sid}")"
+        [[ -z "${_aux_root_markers_dir}" ]] && _aux_root_markers_dir="${MARKERS_DIR}"
+      fi
+    fi
+    if [[ -n "${ctx_root_sid}" ]] && markers_dir_is_other_profile "${_aux_root_markers_dir}"; then
+      ((_aux_root_not_owned_count++)) || true
+      continue
+    fi
 
     # D-08: gate to once per distinct unrecognised task value per install
     # (_aux_warn_once, above). Fires independent of whether the emit below
@@ -2424,9 +2446,6 @@ PY
     if [[ "${TRACE_NAME_CLI_CAPABLE}" == "true" && -n "${ctx_root_sid}" ]]; then
       if [[ "${ctx_root_sid}" != "${_aux_trace_name_memo_root}" ]]; then
         _aux_trace_name_memo_root="${ctx_root_sid}"
-        local _aux_root_markers_dir
-        _aux_root_markers_dir="$(resolve_markers_dir "${ctx_root_sid}")"
-        [[ -z "${_aux_root_markers_dir}" ]] && _aux_root_markers_dir="${MARKERS_DIR}"
         _aux_trace_name="$(resolve_trace_name_at "${_aux_root_markers_dir}/${ctx_root_sid}.jsonl" "${ctx_root_sid}")"
       fi
       [[ -n "${_aux_trace_name}" ]] && cmd+=(--trace-name "${_aux_trace_name}")
@@ -2589,9 +2608,15 @@ PY
         "auxiliary LLM usage (compression, title generation, vision, and similar background calls) is now metered, which permanently raises reported spend against unchanged traffic -- a guardrail threshold tuned before this upgrade may now trip earlier. This first tick also reports auxiliary usage accumulated before the upgrade, since the aux ledger started empty while the underlying counters are cumulative -- treat this tick's figure as a one-time historical catch-up, not a new baseline. To turn this off, set REVENIUM_AUX_METERING=disabled -- see docs/migration-auxiliary-usage.md for details."
     else
       # Never append a ledger line — the next tick retries.
-      warn "Aux failed: session=${orig_sid} label=${label} exit=${cmd_exit} output=${cmd_output}"
+      warn "Aux failed: session=${orig_sid} label=${label} exit=${cmd_exit} output=$(log_excerpt "${cmd_output}")"
     fi
   done <<< "${aux_query_output}"
+
+  # Same wording as the supplement's not_owned_by_this_profile count, which is
+  # logged before this loop runs; silent when nothing was skipped.
+  if [[ "${_aux_root_not_owned_count}" -gt 0 ]]; then
+    info "Aux rows skipped: not_owned_by_this_profile=${_aux_root_not_owned_count} (the session's root belongs to another profile, whose own tick reports them)"
+  fi
 
   # RC-1: one aggregate line, only when something was withheld, so a normal
   # tick adds nothing to the log. On the first tick after an upgrade this is
@@ -3025,6 +3050,9 @@ main() {
   # the same one the hold above charges: a subagent's spend reaches Revenium
   # when its root's job marker lands (plus the create tick) instead of when the
   # subagent ends.
+  # Sessions another profile owns, skipped by the filter below or by the
+  # per-session belt in the loop; reported once, in the Done line.
+  local other_profile_skipped_count=0
   local sentinel_skipped
   sentinel_skipped=$(mktemp 2>/dev/null || echo "/tmp/hermes-sentinel-skipped.$$")
   local filtered_sessions
@@ -3105,6 +3133,9 @@ except Exception:
     _sidecar_resolver = None
 
 
+_dirs_cache = {}
+
+
 def _dirs_for(row_sid):
     """(markers_dir, ready_dir) for a candidate row's OWNING profile. Both come
     from one resolution, so the marker lookup below can never disagree with the
@@ -3117,13 +3148,20 @@ def _dirs_for(row_sid):
                     markers_ready_dir)
     if _sidecar_resolver is None:
         return process_dirs
+    # A row is asked about up to three times per run (ownership, its own
+    # sentinel, as a root), and each answer costs state.db reads.
+    if row_sid in _dirs_cache:
+        return _dirs_cache[row_sid]
     try:
         resolved = _sidecar_resolver(row_sid, process_markers_dir or None)
     except Exception:
         return process_dirs
     if resolved == process_markers_dir:
-        return process_dirs
-    return Path(resolved), Path(resolved) / '.ready'
+        answer = process_dirs
+    else:
+        answer = (Path(resolved), Path(resolved) / '.ready')
+    _dirs_cache[row_sid] = answer
+    return answer
 
 
 def _ready_dir_for(row_sid):
@@ -3451,6 +3489,25 @@ def _root_hold_reason(row_sid):
     return (pending[0], pending[1], root_sid)
 
 
+def _other_profile(row_sid):
+    """True when the row, or the root of its parent chain, is owned by another
+    profile. One profile per process: on a multiplexed gateway this state.db
+    holds every profile's sessions, and shipping one from here would report it
+    under this profile's credentials and consent. Only a resolver answer that
+    names another directory counts; a resolver that failed to load, or any
+    error, means "own", today's fail-open. Never raises."""
+    if _sidecar_resolver is None or not process_markers_dir:
+        return False
+    own = Path(process_markers_dir)
+    try:
+        if _dirs_for(row_sid)[0] != own:
+            return True
+        root_sid = _root_of(row_sid)
+        return bool(root_sid) and root_sid != row_sid and _dirs_for(root_sid)[0] != own
+    except Exception:
+        return False
+
+
 now = int(time.time())
 
 try:
@@ -3459,6 +3516,7 @@ except OSError:
     skip_out = None
 
 root_holds = {}
+other_profile_rows = 0
 
 for raw_line in sessions_data.split('\n'):
     line = raw_line.rstrip('\n').rstrip('\r')
@@ -3476,6 +3534,11 @@ for raw_line in sessions_data.split('\n'):
             print(line)
             continue
         sid = parts[0]
+        # Checked first: another profile's session is never held, logged or
+        # shipped here, only counted (one aggregate note below).
+        if _other_profile(sid):
+            other_profile_rows += 1
+            continue
         try:
             started_at_int = int(float(parts[10]))
         except (TypeError, ValueError):
@@ -3538,6 +3601,13 @@ if skip_out is not None and root_holds:
                 f"{held_root}\t{held_age}\t{settle_seconds}\troot\t{held_quiet}\t{held_count}\n")
         except Exception:
             pass
+# One aggregate note, never one per session: a multiplexed default profile
+# sees every other profile's sessions on every tick.
+if skip_out is not None and other_profile_rows:
+    try:
+        skip_out.write(f"-\t0\t{settle_seconds}\tother-profile\t{other_profile_rows}\n")
+    except OSError:
+        pass
 if skip_out is not None:
     try:
         skip_out.close()
@@ -3564,6 +3634,13 @@ PY
         job)
           info "holding ${skip_sid} — first classification landed ${skip_detail}s ago, after the settle window closed; waiting for its job marker (settle=${skip_settle}s)"
           ;;
+        other-profile)
+          # Aggregate count of sessions another profile owns; counted into the
+          # Done line, no per-session line.
+          if [[ "${skip_detail:-}" =~ ^[0-9]+$ ]]; then
+            other_profile_skipped_count=$((other_profile_skipped_count + skip_detail))
+          fi
+          ;;
         root)
           # skip_sid is the ROOT here, skip_age its age, skip_extra how many of
           # its subagent sessions are waiting. One line per held root per tick.
@@ -3580,7 +3657,11 @@ PY
   sessions="${filtered_sessions}"
 
   if [[ -z "${sessions}" ]]; then
-    info "All candidate sessions deferred — awaiting plugin sentinels."
+    if [[ "${other_profile_skipped_count}" -gt 0 ]]; then
+      info "All candidate sessions deferred — awaiting plugin sentinels (other-profile ${other_profile_skipped_count} skipped)."
+    else
+      info "All candidate sessions deferred — awaiting plugin sentinels."
+    fi
     return
   fi
 
@@ -4065,6 +4146,15 @@ PY
     else
       root_markers_dir="$(resolve_markers_dir "${root_sid}")"
       [[ -z "${root_markers_dir}" ]] && root_markers_dir="${MARKERS_DIR}"
+    fi
+    # One profile per process: a session (or a session whose root) another
+    # profile owns is that profile's to report, under its own credentials and
+    # consent. The filter above already drops these; this belt covers its
+    # fail-open path. Nothing is ledgered, memoized, created or metered.
+    if markers_dir_is_other_profile "${session_markers_dir}" \
+       || markers_dir_is_other_profile "${root_markers_dir}"; then
+      ((other_profile_skipped_count++)) || true
+      continue
     fi
 
     # Phase 29 (SQUAD-02 / D-03): resolve root_agent_name ONCE per session,
@@ -6207,8 +6297,7 @@ PY
         else
           # Pitfall 8: on failure, do NOT append a ledger row. The next tick
           # re-reads the marker (still absent from prior_muids) and retries.
-          warn "Failed: session=${sid} muid=${muid} exit=${cmd_exit} output=${cmd_output}"
-          warn "Command: ${cmd[*]}"
+          warn "Failed: session=${sid} muid=${muid} exit=${cmd_exit} output=$(log_excerpt "${cmd_output}")"
           # Phase 44 Plan 04 (EGV-17): unallocated bucket -- this report
           # attempt did not result in a ledger line.
           attribution_rows+="unallocated|${d_in}|${d_out}|${d_cr}|${d_cw}|${d_tot}|${d_cost}"$'\n'
@@ -6501,8 +6590,7 @@ PY
         # classification, so it books to classified, as the per-marker path does.
         attribution_rows+="${carry_bucket}|${delta_input}|${delta_output}|${delta_cache_read}|${delta_cache_write}|${delta_total}|${delta_cost}"$'\n'
       else
-        warn "Failed: session=${sid} exit=${cmd_exit} output=${cmd_output}"
-        warn "Command: ${cmd[*]}"
+        warn "Failed: session=${sid} exit=${cmd_exit} output=$(log_excerpt "${cmd_output}")"
         # Phase 44 Plan 04 (EGV-17): unallocated bucket -- this report
         # attempt did not result in a ledger line.
         attribution_rows+="unallocated|${delta_input}|${delta_output}|${delta_cache_read}|${delta_cache_write}|${delta_total}|${delta_cost}"$'\n'
@@ -6721,23 +6809,26 @@ except Exception:
       outcome_assessment_json=""
       outcome_reason=""
       if [[ -n "${outcome_sid}" ]]; then
-        outcome_assessment_dir="$(resolve_assessments_dir "${outcome_sid}")"
-        [[ -z "${outcome_assessment_dir}" ]] && outcome_assessment_dir="${JOB_ASSESSMENTS_DIR}"
         # D-10 diagnostic reason word: resolve the SAME per-session markers
         # dir the marker reader uses, so the presence probe below reads the
-        # profile that actually owns this session, not the process-level
-        # default (the same reasoning resolve_assessments_dir already
-        # documents for the sidecar directory itself).
+        # profile that actually owns this session.
         outcome_markers_dir="$(resolve_markers_dir "${outcome_sid}")"
         [[ -z "${outcome_markers_dir}" ]] && outcome_markers_dir="${MARKERS_DIR}"
-        # The reportModelEstimates opt-in is read from the config.json of the
-        # profile that OWNS this session -- the one whose classifier wrote the
-        # sidecar read above -- never the reporting process's own. A profile's
-        # config.json sits beside its job-assessments/ directory.
-        local outcome_config_file="${CONFIG_FILE}"
-        if [[ "${outcome_assessment_dir}" != "${JOB_ASSESSMENTS_DIR}" ]]; then
-          outcome_config_file="$(dirname "${outcome_assessment_dir}")/config.json"
+        # One profile per process: a job whose session another profile owns is
+        # that profile's to close. The per-session loop never queues one, so
+        # this is a belt: no jobs outcome, no ledger line, counted in the Done
+        # line.
+        if markers_dir_is_other_profile "${outcome_markers_dir}"; then
+          ((other_profile_skipped_count++)) || true
+          continue
         fi
+        outcome_assessment_dir="$(resolve_assessments_dir "${outcome_sid}")"
+        [[ -z "${outcome_assessment_dir}" ]] && outcome_assessment_dir="${JOB_ASSESSMENTS_DIR}"
+        # The reportModelEstimates opt-in comes from this profile's own
+        # config.json: with another profile's jobs skipped above, the sidecar
+        # read here was written by this profile's classifier, and consent and
+        # settings are never read from another profile's home.
+        local outcome_config_file="${CONFIG_FILE}"
         local _assessment_kv
         _assessment_kv=$(
           ASSESSMENTS_DIR="${outcome_assessment_dir}" \
@@ -8107,7 +8198,11 @@ PY
     fi
   fi
 
-  info "=== Done. Reported ${reported_count}, skipped ${skipped_count}. ==="
+  if [[ "${other_profile_skipped_count}" -gt 0 ]]; then
+    info "=== Done. Reported ${reported_count}, skipped ${skipped_count}, other-profile ${other_profile_skipped_count}. ==="
+  else
+    info "=== Done. Reported ${reported_count}, skipped ${skipped_count}. ==="
+  fi
 }
 
 main "$@"

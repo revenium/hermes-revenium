@@ -381,9 +381,9 @@ class OverheadTests(_Base):
 
 class NotInCronTests(unittest.TestCase):
     def test_never_named_by_the_per_tick_pipeline(self):
-        for name in ('cron.sh', 'install-cron.sh'):
-            text = (SKILL / 'scripts' / name).read_text()
-            self.assertNotIn('declare-baseline', text, name)
+        for path in (SKILL / 'scripts' / 'cron.sh', ROOT / 'installer' / 'install-cron.sh'):
+            text = path.read_text()
+            self.assertNotIn('declare-baseline', text, path.name)
 
 
 if __name__ == '__main__':

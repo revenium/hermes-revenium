@@ -29,6 +29,23 @@ this repository.
   model call and needed a provider key.
 - The setup check in `SKILL.md` applies only to requests about Revenium. It used to tell the
   agent to stop all work until setup was done.
+- A failed report line no longer prints the full command. The CLI output in it is cut to its
+  first line and 300 characters, with email addresses masked, so a CLI that echoes the
+  request back cannot copy subscriber emails, session titles or keys into the log.
+- The six legacy installers (`install.sh`, `install-hooks.sh`, `install-cron.sh`,
+  `install-plugin.sh`, `uninstall-hooks.sh` and `uninstall-cron.sh`) moved from
+  `skills/revenium/scripts/` to a new `installer/` directory, so the catalog subdir no longer
+  contains code that approves hooks, restarts the gateway or writes CLI credentials. A clone
+  install puts them in `~/.hermes/skills/revenium/scripts/` as before. Tap installs and
+  `hermes skills install` copies no longer carry an installer, and `references/bootstrap.sh`
+  says how to enable the plugin when none is present.
+- Classification, reporting and consent are bound to the profile the process runs in. A
+  gateway serving several profiles (`gateway.multiplex_profiles`) now classifies and meters
+  only its default profile's sessions. Sessions another profile owns, and subagents of
+  them, get no model call and no marker, are never shipped by any reporter and leave every
+  ledger untouched; each reporter counts them in its Done line. It used to classify and
+  report them with the default profile's consent and credentials. If you relied on one
+  gateway metering several profiles, run one gateway per profile.
 
 ### Fixed
 

@@ -34,6 +34,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / 'skills' / 'revenium'
+INSTALLER = ROOT / 'installer'
 
 
 def _setup_skill_tree(hermes_home):
@@ -45,7 +46,7 @@ def _setup_skill_tree(hermes_home):
     for name in ('plugin.yaml', '__init__.py', 'classifier.py'):
         shutil.copy(SKILL / 'plugins' / 'revenium-classifier' / name, plugins_src)
     shutil.copy(SKILL / 'scripts' / 'common.sh', scripts_dir)
-    shutil.copy(SKILL / 'scripts' / 'install-plugin.sh', scripts_dir)
+    shutil.copy(INSTALLER / 'install-plugin.sh', scripts_dir)
     return scripts_dir
 
 

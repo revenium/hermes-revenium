@@ -40,7 +40,14 @@ import os
 import re
 from pathlib import Path
 
-from .classifier import COLLECT_USAGE, STATE_DIR, _paths_for_session, consent_granted
+from .classifier import (
+    COLLECT_USAGE,
+    STATE_DIR,
+    _foreign_profile_for_session,
+    _module_paths,
+    _paths_for_session,
+    consent_granted,
+)
 
 logger = logging.getLogger("revenium_classifier")
 
@@ -70,6 +77,11 @@ _RECORD_KEYS = (
 
 def _spool_dir_for_session(session_id: str) -> Path:
     """Resolve the api-events spool directory that OWNS this session.
+
+    Ownership detection only since the one-profile-per-process rule: the
+    writer below spools to its own home and skips a session this resolves
+    elsewhere. Kept because the cron side's resolver is pinned to agree with
+    it (SpoolDirResolutionParityTests).
 
     Mirrors classifier._paths_for_session's per-session resolution (C-1):
     for a namespaced session whose profile home exists on disk, the
@@ -196,7 +208,12 @@ def _spool_api_request_inner(
         # a routine occurrence, not a defect to warn about every time).
         return
 
-    paths = _paths_for_session(str(session_id))
+    # One profile per process: another profile's API calls are that profile's
+    # to spool, under its own collectUsage consent. The spool dir and consent
+    # come only from the home this call runs for.
+    if _foreign_profile_for_session(str(session_id)):
+        return
+    paths = _module_paths()
     if not consent_granted(COLLECT_USAGE, paths):
         return
     spool_dir = _spool_dir_for_paths(paths)

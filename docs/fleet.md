@@ -2,7 +2,7 @@
 
 [← Documentation index](README.md)
 
-A skill install under `~/.hermes/` meters only the default profile. Each named profile needs a classifier, hooks and a cron entry targeting `~/.hermes/profiles/<name>/`. Install for every profile or name the ones to meter:
+A skill install under `~/.hermes/` meters only the default profile. Each named profile needs a classifier, hooks and a cron entry targeting `~/.hermes/profiles/<name>/`. From a clone install, install for every profile or name the ones to meter (the installers come only with the repository's `install.sh`):
 
 ```bash
 bash ~/.hermes/skills/revenium/scripts/install.sh --all-profiles
@@ -87,7 +87,9 @@ check the last section for its ledger size and last cron run.
 
 ## Deployment modes
 
-You can run one process per profile or share a gateway (`gateway.multiplex_profiles: true`). With a shared gateway, the classifier uses the session's `profile_name` to find its home, `state.db` and markers. It falls back to the `agent:<profile>:…` namespace if the lookup gives no answer.
+Run one gateway process per profile if you want every profile metered. Revenium classifies and reports only the sessions of the profile its process runs in, and reads consent only from that profile's state.
+
+If you share a gateway (`gateway.multiplex_profiles: true`), only the default profile's sessions are classified and metered. The classifier and the cron use the session's `profile_name` (or the `agent:<profile>:…` namespace when the row has none) to tell which profile owns a session. A session another profile owns, or a subagent of one, gets no model call and no marker and is never reported. Nothing is written for it in either profile's state. Each reporter counts these sessions in its Done line in `revenium-metering.log`: `other-profile N` (`hermes-report.sh`), `other-profile-skipped-sessions=N` (`api-event-report.sh`) and `Other-profile N.` (`tool-event-report.sh`). A non-zero count means those sessions need their own gateway.
 
 If you use the `revenium` plugin instead of cron, the first hook for each profile starts its own scheduler in that process. It skips a run if it cannot verify the profile context. Check `hermes revenium status` in the affected profile.
 

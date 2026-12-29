@@ -445,7 +445,11 @@ class MultiplexedProfileLedgerTests(EventPathOwningJobIdBase):
     process-level test stayed green.
 
     So both directions are asserted: the owning profile's sibling ledger
-    authorises the id, and the process-level ledger does NOT."""
+    authorises the id, and the process-level ledger does NOT.
+
+    Since the third catalog review (one profile per process) the session is
+    skipped outright by this process, so both directions now assert that
+    nothing ships; the fixtures are unchanged."""
 
     def _run_multiplexed(self, profile, sid, job_id,
                          in_profile_ledger, in_process_ledger):
@@ -484,36 +488,45 @@ class MultiplexedProfileLedgerTests(EventPathOwningJobIdBase):
             rc, _invs, out = self._run(hh, sd, shim_home, meter_log, inv_log)
             self.assertEqual(rc, 0, out)
             comps = self._completions(meter_log)
-            return [argv_to_flags(a) for a in comps], out
+            log_file = os.path.join(sd, 'revenium-metering.log')
+            if os.path.exists(log_file):
+                out += Path(log_file).read_text()
+            # Nothing of the named profile's may land in this process's state.
+            leaked = []
+            ledger = os.path.join(sd, 'revenium-api-events.ledger')
+            if os.path.exists(ledger) and sid in Path(ledger).read_text():
+                leaked.append(ledger)
+            owners = os.path.join(sd, 'owners')
+            if os.path.isdir(owners):
+                leaked += [os.path.join(owners, n) for n in os.listdir(owners) if sid in n]
+            return [argv_to_flags(a) for a in comps], out, leaked
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
 
+    # Inverted by the third catalog review (one profile per process): both
+    # tests used to have this process ship the marketing-owned session, with
+    # or without its job id. The session belongs to marketing, so this
+    # profile's reporter now ships nothing for it, whichever ledger holds the
+    # create, claims no owner record, ledgers nothing and counts the skip.
     def test_owning_profiles_ledger_authorises_the_id(self):
-        flags, out = self._run_multiplexed(
+        flags, out, leaked = self._run_multiplexed(
             'marketing', 'evt-mux-owned', 'mux_job_7d3e',
             in_profile_ledger=True, in_process_ledger=False,
         )
-        self.assertEqual(len(flags), 1, out)
-        self.assertEqual(
-            flags[0].get('--agentic-job-id'), 'mux_job_7d3e',
-            'the job IS created in the owning profile\'s ledger; reading only '
-            'the process-level one would silently drop attribution for every '
-            f'named profile: {flags[0]!r}\n{out}'
-        )
+        self.assertEqual(flags, [], out)
+        self.assertEqual(leaked, [], out)
+        self.assertIn('other-profile-skipped-sessions=1', out)
 
     def test_process_level_ledger_does_not_authorise_another_profiles_job(self):
-        """The negative that proves it asks the RIGHT ledger rather than any
-        reachable one."""
-        flags, out = self._run_multiplexed(
+        """A create in the process-level ledger does not make another
+        profile's session this process's to report."""
+        flags, out, leaked = self._run_multiplexed(
             'marketing', 'evt-mux-wrong', 'mux_job_9f1a',
             in_profile_ledger=False, in_process_ledger=True,
         )
-        self.assertEqual(len(flags), 1, out)
-        self.assertNotIn(
-            '--agentic-job-id', flags[0],
-            'the owning profile has not created this job — a hit in the '
-            f'process-level ledger must not stand in for it: {flags[0]!r}'
-        )
+        self.assertEqual(flags, [], out)
+        self.assertEqual(leaked, [], out)
+        self.assertIn('other-profile-skipped-sessions=1', out)
 
 
 class UnresolvableAncestryTests(EventPathOwningJobIdBase):

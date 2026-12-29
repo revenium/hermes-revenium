@@ -377,7 +377,9 @@ class SquadNameOverrideTestCase(unittest.TestCase):
         scripts_dir = SCRIPTS_DIR
         assign_re = re.compile(r'(?<!\$\{)\bREVENIUM_SQUAD_NAME=')
         assigning_files = []
-        for script in sorted(scripts_dir.glob('*.sh')):
+        # installer/ holds the legacy installers a clone install still ships.
+        installer_dir = Path(__file__).resolve().parents[1] / 'installer'
+        for script in sorted(scripts_dir.glob('*.sh')) + sorted(installer_dir.glob('*.sh')):
             text = script.read_text()
             if assign_re.search(text):
                 assigning_files.append(script.name)

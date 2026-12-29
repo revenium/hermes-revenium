@@ -632,6 +632,52 @@ info()  { log "INFO " "$@"; }
 warn()  { log "WARN " "$@"; }
 error() { log "ERROR" "$@"; }
 
+# installer_hint <installer-name>
+# Prints the command an operator should run for a legacy installer step. Only a
+# clone install carries the installers in scripts/ (the catalog subdir must not
+# ship them), so anywhere else the hint names the plugin-path equivalent and says
+# the installer comes with a clone install, never a path that does not exist.
+# The texts live here so the status scripts stay free of Hermes CLI words their
+# no-repair source invariants scan for.
+installer_hint() {
+  if [[ -f "${SKILL_DIR}/scripts/${1}" ]]; then
+    printf 'bash %s\n' "${SKILL_DIR}/scripts/${1}"
+    return 0
+  fi
+  case "${1}" in
+    install-cron.sh)
+      printf '%s\n' "hermes plugins enable revenium (its scheduler runs the pipeline; install-cron.sh comes only with a clone install)" ;;
+    install-hooks.sh)
+      printf '%s\n' "hermes plugins enable revenium (it registers its hooks natively; install-hooks.sh comes only with a clone install)" ;;
+    *)
+      printf 'hermes plugins enable revenium (%s comes only with a clone install)\n' "${1}" ;;
+  esac
+  return 0
+}
+
+# log_excerpt <text>
+# Prints a log-safe excerpt of CLI output for a failure line. A CLI that echoes
+# the request back (subscriber email, session title, job name) must not copy it
+# into the long-lived cron log, so only the first non-blank line is kept (that
+# is where CLIs put the error summary), control characters become spaces,
+# email-shaped tokens are masked and the result is cut to 300 characters. The
+# C locale makes the cut count bytes, so it can never exceed 300 characters.
+# Every line is read rather than exiting early so the writer never takes a
+# SIGPIPE. Best-effort: always returns 0, prints nothing for empty input.
+log_excerpt() {
+  printf '%s\n' "${1:-}" | LC_ALL=C awk '
+    done { next }
+    {
+      line = $0
+      gsub(/[[:cntrl:]]/, " ", line)
+      if (line ~ /^[[:space:]]*$/) next
+      gsub(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+/, "<redacted-email>", line)
+      print substr(line, 1, 300)
+      done = 1
+    }' 2>/dev/null || true
+  return 0
+}
+
 # send_operator_notice <channel> <target> <message>
 # Operator notices go through `hermes send`, which delivers the text as written
 # with the messaging credentials Hermes already holds. It replaced a
@@ -1524,6 +1570,30 @@ resolve_markers_dir() {
     return 0
   fi
   python3 "${SKILL_DIR}/scripts/resolve-markers-dir.py" "${sid}" 2>/dev/null || printf '%s\n' "${MARKERS_DIR}"
+}
+
+# One profile per process (third catalog review): true (0) when a
+# resolve_markers_dir answer names another profile's markers directory, i.e.
+# the session is not this process's to report. On a multiplexed gateway one
+# state.db holds every profile's sessions, and shipping them from here would
+# send them under this profile's credentials and consent. Both sides are
+# normalised the way the sidecar's pathlib already normalises its answer
+# (repeated slashes, "/./", a trailing slash), so a REVENIUM_STATE_DIR spelled
+# with a trailing slash can never make the process's own directory look
+# foreign and silently stop all metering. An empty answer is "own", the
+# resolver's fail-open. No subshell: this runs once per session per tick.
+markers_dir_is_other_profile() {
+  local candidate="${1:-}" own="${MARKERS_DIR:-}"
+  local dbl='//' dot='/./' one='/'
+  [[ -z "${candidate}" || -z "${own}" ]] && return 1
+  [[ "${candidate}" == "${own}" ]] && return 1
+  while [[ "${candidate}" == *"${dbl}"* ]]; do candidate="${candidate//"${dbl}"/${one}}"; done
+  while [[ "${candidate}" == *"${dot}"* ]]; do candidate="${candidate//"${dot}"/${one}}"; done
+  [[ "${candidate}" != "${one}" ]] && candidate="${candidate%/}"
+  while [[ "${own}" == *"${dbl}"* ]]; do own="${own//"${dbl}"/${one}}"; done
+  while [[ "${own}" == *"${dot}"* ]]; do own="${own//"${dot}"/${one}}"; done
+  [[ "${own}" != "${one}" ]] && own="${own%/}"
+  [[ "${candidate}" != "${own}" ]]
 }
 
 # Phase 32 (EVT-03): resolve the api-events spool directory that OWNS a given

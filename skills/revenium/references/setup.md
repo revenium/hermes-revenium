@@ -1,8 +1,10 @@
 # Revenium Skill Setup
 
-For a skill install, run `setup-guardrails.sh --interactive` to create or replace a budget. The script collects your answers, calls `revenium guardrails budget-rules create` and writes `ruleIds` to `~/.hermes/state/revenium/config.json`. Rules default to enforcing. Pass `--shadow-mode` to record breaches without blocking traffic.
+For a clone install, run `setup-guardrails.sh --interactive` to create or replace a budget. The script collects your answers, calls `revenium guardrails budget-rules create` and writes `ruleIds` to `~/.hermes/state/revenium/config.json`. Rules default to enforcing. Pass `--shadow-mode` to record breaches without blocking traffic.
 
 For the `revenium` plugin, use `hermes revenium status` and `hermes revenium budgets --interactive`. You do not need a second scheduler or classifier. The plugin takes its credentials and API URL from its own settings, so `revenium config show` does not show what the plugin uses; `hermes revenium status` does.
+
+The installers below (`install.sh`, `install-cron.sh`, `install-hooks.sh`, `install-plugin.sh` and their `uninstall-` pairs) come only with a clone install: the repository's root `install.sh` copies them from its `installer/` directory into `~/.hermes/skills/revenium/scripts/`. The catalog plugin, tap installs and `hermes skills install` copies carry none of them. Enable the plugin with `hermes plugins enable revenium` and set it up with `hermes plugins config revenium` instead.
 
 ## Initial setup
 
@@ -186,7 +188,7 @@ exception apply.
 
 ### Headless gateways: `hooks_auto_accept`
 
-Headless gateways cannot prompt for shell-hook approval. For the skill installation, set `hooks_auto_accept: true` in each gateway profile's `config.yaml` unless the commands already have approval. `install-hooks.sh --auto-accept` enables automatic approval for the profile, so review its hooks first. `install.sh --all-profiles` passes `--auto-accept` for each fleet child. For usage only, `install-hooks.sh --metering-only` registers just `post_tool_call` and omits both enforcement hooks.
+Headless gateways cannot prompt for shell-hook approval. For a clone install, set `hooks_auto_accept: true` in each gateway profile's `config.yaml` unless the commands already have approval. `install-hooks.sh --auto-accept` enables automatic approval for the profile, so review its hooks first. `install.sh --all-profiles` passes `--auto-accept` for each fleet child. For usage only, `install-hooks.sh --metering-only` registers just `post_tool_call` and omits both enforcement hooks.
 
 If both installations exist, the `revenium` plugin checks each event separately. It defers only to a matching Revenium command without a matcher and with approval through the allowlist, `hooks_auto_accept` or `HERMES_ACCEPT_HOOKS`. Registration alone does not establish approval. Plugin-managed consent changes apply on the next hook. Only credentials retain a timed cache. The plugin leaves installer-owned `consent.json` alone unless you explicitly transfer control with `hermes revenium consent adopt`.
 
@@ -195,7 +197,7 @@ If both installations exist, the `revenium` plugin checks each event separately.
 Both deployment modes from `user-guide/multi-profile-gateways.md` are supported:
 
 - By default each gateway runs with `HERMES_HOME` set to its profile. The classifier and cron use that home.
-- With `gateway.multiplex_profiles: true`, a single gateway serves multiple profiles. For `agent:<profile>:…` sessions the classifier resolves `state.db`, `config.json`, markers and `.ready` under the owning profile. Run the reporter for that same profile. Default and non-namespaced sessions use the process home.
+- With `gateway.multiplex_profiles: true`, a single gateway serves multiple profiles, but Revenium classifies and meters only the default profile's sessions. The classifier and cron use the session's `profile_name` (or its `agent:<profile>:…` namespace) only to tell that another profile owns it, and then skip it: no model call, no marker, nothing reported, no ledger line. Consent is read only from the process home. The reporters count skipped sessions in their Done lines (`other-profile N`). To meter every profile, run one gateway per profile.
 
 ## How attribution works
 

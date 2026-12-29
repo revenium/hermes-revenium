@@ -9,6 +9,9 @@ from tests._compat_helpers import jobs_create_help_lines, seed_parent_session_id
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / 'skills' / 'revenium'
+# The legacy installers live outside the catalog subdir (the catalog installs
+# skills/revenium as is); a clone install copies them into the bundle's scripts/.
+INSTALLER = ROOT / 'installer'
 PLUGIN_DIR = SKILL / 'plugins' / 'revenium-classifier'
 SIDECAR = SKILL / 'scripts' / 'get-root-session-id.py'  # Phase 21 (TRACE-01)
 
@@ -426,8 +429,8 @@ class RepositoryTests(unittest.TestCase):
             # BUG-5 — bootstrap hands off to the bundled installer (never downloads)
             SKILL / 'references' / 'bootstrap.sh',
             SKILL / 'scripts' / 'common.sh',
-            SKILL / 'scripts' / 'install-cron.sh',
-            SKILL / 'scripts' / 'uninstall-cron.sh',
+            INSTALLER / 'install-cron.sh',
+            INSTALLER / 'uninstall-cron.sh',
             SKILL / 'scripts' / 'cron.sh',
             SKILL / 'scripts' / 'hermes-report.sh',
             SKILL / 'scripts' / 'clear-halt.sh',
@@ -439,15 +442,15 @@ class RepositoryTests(unittest.TestCase):
             SKILL / 'scripts' / 'prune-markers.sh',
             SKILL / 'scripts' / 'pre_llm_call.sh',      # Phase 12 — pre-LLM-call halt hook
             SKILL / 'scripts' / 'pre_tool_call.sh',     # Phase 12 — pre-tool-call block + CANCELLED marker
-            SKILL / 'scripts' / 'install-hooks.sh',     # Phase 12 — idempotent config.yaml hook installer
-            SKILL / 'scripts' / 'uninstall-hooks.sh',   # Phase 12 — hook uninstaller
+            INSTALLER / 'install-hooks.sh',     # Phase 12 — idempotent config.yaml hook installer
+            INSTALLER / 'uninstall-hooks.sh',   # Phase 12 — hook uninstaller
             SKILL / 'scripts' / 'post_tool_call.sh',    # Phase 14 — tool-event capture hook
             SKILL / 'scripts' / 'tool-event-report.sh',  # Phase 15 — tool-event reporter
             SKILL / 'scripts' / 'outcome-metrics-report.sh',  # quick-260919 — ROI outcome-metric appends
             SKILL / 'scripts' / 'declare-baseline.sh',  # quick-261029-tyq — operator-only baselines + overhead
             SKILL / 'scripts' / 'consent.sh',           # marketplace — explicit consent record for installs
-            SKILL / 'scripts' / 'install-plugin.sh',    # Closes tap-install plugin-discovery gap
-            SKILL / 'scripts' / 'install.sh',           # quick-260606 — one-command end-to-end installer
+            INSTALLER / 'install-plugin.sh',    # Closes tap-install plugin-discovery gap
+            INSTALLER / 'install.sh',           # quick-260606 — one-command end-to-end installer
             SKILL / 'scripts' / 'hooks-status.sh',      # Diagnose hooks-registered-but-inert footgun
             # Phase 18 — single rule-creation entry point (D-01)
             SKILL / 'scripts' / 'setup-guardrails.sh',
@@ -1139,6 +1142,8 @@ esac
             skill_dst = os.path.join(hermes_home, 'skills', 'revenium')
             os.makedirs(bindir)
             shutil.copytree(SKILL / 'scripts', os.path.join(skill_dst, 'scripts'))
+            for installer_file in INSTALLER.glob('*.sh'):
+                shutil.copy2(installer_file, os.path.join(skill_dst, 'scripts'))
             shutil.copytree(SKILL / 'plugins', os.path.join(skill_dst, 'plugins'))
             for seed_file in ('task-taxonomy.json', 'job-taxonomy.json'):
                 shutil.copy(SKILL / seed_file, skill_dst)
@@ -3220,7 +3225,7 @@ exit 0
             f'found {len(snippet_blocks)} — the classifier plugin owns job_type minting now')
 
     def test_shell_scripts_have_valid_syntax(self):
-        scripts = sorted((SKILL / 'scripts').glob('*.sh'))
+        scripts = sorted((SKILL / 'scripts').glob('*.sh')) + sorted(INSTALLER.glob('*.sh'))
         self.assertTrue(scripts, 'no shell scripts found')
         for script in scripts:
             result = subprocess.run(
@@ -3366,9 +3371,10 @@ exit 0
         def setup_skill_tree(hermes_home):
             scripts_dir = os.path.join(hermes_home, 'skills', 'revenium', 'scripts')
             os.makedirs(scripts_dir, exist_ok=True)
-            for name in ('common.sh', 'install-hooks.sh',
+            for name in ('common.sh',
                          'pre_llm_call.sh', 'pre_tool_call.sh', 'post_tool_call.sh'):
                 shutil.copy(SKILL / 'scripts' / name, scripts_dir)
+            shutil.copy(INSTALLER / 'install-hooks.sh', scripts_dir)
             return scripts_dir
 
         tmp = tempfile.mkdtemp(prefix='gsd-installhooks-banner-')
@@ -3424,7 +3430,7 @@ exit 0
             shutil.copy(SKILL / 'plugins' / 'revenium-classifier' / 'plugin.yaml',
                         plugins_src)
             shutil.copy(SKILL / 'scripts' / 'common.sh', scripts_dir)
-            shutil.copy(SKILL / 'scripts' / 'install-plugin.sh', scripts_dir)
+            shutil.copy(INSTALLER / 'install-plugin.sh', scripts_dir)
 
             env = {
                 **os.environ,
@@ -3473,7 +3479,7 @@ exit 0
                 shutil.copy(SKILL / 'plugins' / 'revenium-classifier' / name,
                             plugins_src)
             shutil.copy(SKILL / 'scripts' / 'common.sh', scripts_dir)
-            shutil.copy(SKILL / 'scripts' / 'install-plugin.sh', scripts_dir)
+            shutil.copy(INSTALLER / 'install-plugin.sh', scripts_dir)
             return scripts_dir
 
         def run_install(env):
@@ -3634,7 +3640,7 @@ exit 0
         import os
         import subprocess
 
-        install_cron = str(SKILL / 'scripts' / 'install-cron.sh')
+        install_cron = str(INSTALLER / 'install-cron.sh')
 
         # Default (no flag) — no loop env in the crontab line.
         result = subprocess.run(
@@ -9816,7 +9822,7 @@ exit 0
         import subprocess
         import tempfile
 
-        install_hooks = str(SKILL / 'scripts' / 'install-hooks.sh')
+        install_hooks = str(INSTALLER / 'install-hooks.sh')
 
         with tempfile.TemporaryDirectory(prefix='gsd-install-foreign-') as tmp:
             config_path = os.path.join(tmp, 'config.yaml')
@@ -9931,7 +9937,7 @@ exit 0
         import subprocess
         import tempfile
 
-        install_hooks = str(SKILL / 'scripts' / 'install-hooks.sh')
+        install_hooks = str(INSTALLER / 'install-hooks.sh')
 
         with tempfile.TemporaryDirectory(prefix='gsd-install-inline-empty-') as tmp:
             config_path = os.path.join(tmp, 'config.yaml')
@@ -10043,7 +10049,7 @@ exit 0
         import subprocess
         import tempfile
 
-        install_hooks = str(SKILL / 'scripts' / 'install-hooks.sh')
+        install_hooks = str(INSTALLER / 'install-hooks.sh')
 
         with tempfile.TemporaryDirectory(prefix='gsd-install-happy-') as tmp:
             config_path = os.path.join(tmp, 'config.yaml')
@@ -10086,7 +10092,7 @@ exit 0
         import subprocess
         import tempfile
 
-        install_hooks = str(SKILL / 'scripts' / 'install-hooks.sh')
+        install_hooks = str(INSTALLER / 'install-hooks.sh')
 
         with tempfile.TemporaryDirectory(prefix='gsd-install-idem-') as tmp:
             config_path = os.path.join(tmp, 'config.yaml')
@@ -10133,8 +10139,8 @@ exit 0
         import subprocess
         import tempfile
 
-        install_hooks = str(SKILL / 'scripts' / 'install-hooks.sh')
-        uninstall_hooks = str(SKILL / 'scripts' / 'uninstall-hooks.sh')
+        install_hooks = str(INSTALLER / 'install-hooks.sh')
+        uninstall_hooks = str(INSTALLER / 'uninstall-hooks.sh')
 
         with tempfile.TemporaryDirectory(prefix='gsd-roundtrip-') as tmp:
             config_path = os.path.join(tmp, 'config.yaml')
@@ -14521,8 +14527,8 @@ exit 0
         import subprocess
         import tempfile
 
-        install_hooks = str(SKILL / 'scripts' / 'install-hooks.sh')
-        uninstall_hooks = str(SKILL / 'scripts' / 'uninstall-hooks.sh')
+        install_hooks = str(INSTALLER / 'install-hooks.sh')
+        uninstall_hooks = str(INSTALLER / 'uninstall-hooks.sh')
 
         with tempfile.TemporaryDirectory(prefix='gsd-p16-post-tool-') as tmp:
             config_path = os.path.join(tmp, 'config.yaml')

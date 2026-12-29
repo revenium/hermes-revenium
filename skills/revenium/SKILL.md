@@ -6,7 +6,7 @@ author: Revenium
 license: MIT
 category: DevOps
 platforms: [macos, linux]
-# Credentials live in the `revenium` CLI config (set by install.sh via
+# Credentials live in the `revenium` CLI config (set by a clone install's install.sh via
 # `revenium config set`), NOT in env vars. Declaring required_environment_variables
 # made Hermes prompt ("Skill Setup Required") for REVENIUM_API_KEY etc. on skill
 # load even though the scripts read them from the CLI config, which caused a redundant prompt.
@@ -76,7 +76,8 @@ Read this local file. Do NOT call the Revenium API directly.
 
 1. **Read guardrail status.** Read `~/.hermes/state/revenium/guardrail-status.json`.
    If it does not exist, tell the user "Guardrail status not yet available. The metering
-   cron may not be installed. Run `bash ~/.hermes/skills/revenium/scripts/install-cron.sh`
+   cron may not be installed. With the revenium catalog plugin, check `hermes revenium status`;
+   in a clone install, run `bash ~/.hermes/skills/revenium/scripts/install-cron.sh`
    to set it up." Then proceed with the operation.
 
 2. **Parse the status.** Extract `halted` from the JSON.
@@ -131,7 +132,7 @@ This section applies only when the user asks about Revenium: setting it up, budg
 
 Follow these steps in order. If any step fails, STOP and explain the failure. Do NOT prompt the user for budget details yourself and do NOT write any IDs into `config.json` yourself.
 
-0. **Confirm the runtime shipped with this skill.** If the `revenium` plugin from the Hermes plugin catalog is enabled in this profile (`hermes revenium status` answers), do not run this flow. The plugin keeps its credentials in its own settings, which the user sets with `hermes plugins config revenium`; the API key is a secret setting there. Budget rules come from `hermes revenium budgets`. Otherwise check that `~/.hermes/skills/revenium/scripts/install.sh` exists. If it does, the user can run `bash ~/.hermes/skills/revenium/references/bootstrap.sh`, which hands off to that bundled installer. If it does not, this copy came from `hermes skills install`, which ships only `SKILL.md` and the support files named here as bundle-relative paths: `references/bootstrap.sh`, `references/setup.md`, `references/task-classification.md`, `references/job-declaration.md` and `references/troubleshooting.md`. Tell the user to install the plugin from the catalog or follow the repository's skill installation guide, then STOP. Do NOT clone, download or update the skill yourself; the bootstrap never downloads anything either.
+0. **Confirm the runtime shipped with this skill.** If the `revenium` plugin from the Hermes plugin catalog is enabled in this profile (`hermes revenium status` answers), do not run this flow. The plugin keeps its credentials in its own settings, which the user sets with `hermes plugins config revenium`; the API key is a secret setting there. Budget rules come from `hermes revenium budgets`. Otherwise check that `~/.hermes/skills/revenium/scripts/install.sh` exists. Only a clone install (the repository's `install.sh`) puts it there; the catalog plugin, tap installs and `hermes skills install` copies carry no installer. If it exists, the user can run `bash ~/.hermes/skills/revenium/references/bootstrap.sh`, which hands off to that bundled installer. If it does not, this copy carries no installer: it is a tap install, or a `hermes skills install` copy, which ships only `SKILL.md` and the support files named here as bundle-relative paths: `references/bootstrap.sh`, `references/setup.md`, `references/task-classification.md`, `references/job-declaration.md` and `references/troubleshooting.md`. Tell the user to install the plugin from the catalog or follow the repository's skill installation guide, then STOP. Do NOT clone, download or update the skill yourself; the bootstrap never downloads anything either.
 
    `install.sh` performs the setup below in the user's own terminal: consent, credentials, plugin, hooks, guardrails, cron and restart. For multiple profiles, add `--all-profiles` or `--profile <name>`.
 
@@ -190,11 +191,11 @@ When the user invokes `/revenium`:
   ```
   bash ~/.hermes/skills/revenium/scripts/setup-guardrails.sh --interactive
   ```
-- Install cron:
+- Install cron (clone install only):
   ```
   bash ~/.hermes/skills/revenium/scripts/install-cron.sh
   ```
-- Install hooks:
+- Install hooks (clone install only):
   ```
   bash ~/.hermes/skills/revenium/scripts/install-hooks.sh
   ```

@@ -468,17 +468,25 @@ class Phase28MultiplexTraceEndToEndTests(unittest.TestCase):
             p,
         )
 
+        # Inverted by the third catalog review (one profile per process):
+        # this used to assert the default profile's reporter shipped gtm's
+        # session with gtm's job type. The session belongs to gtm, so the
+        # default profile's tick ships nothing for it, creates no job, writes
+        # no ledger line and counts it in the Done line.
         result = self._run_reporter(scripts_dir, shim_home, bin_dir)
         argv_text = self._read_argv_log(argv_log, result)
 
         lines = _meter_completion_lines(argv_text, sid)
-        self.assertTrue(lines, f"expected >=1 meter completion for {sid}; argv:\n{argv_text}")
-        for line in lines:
-            self.assertEqual(
-                _trace_type_value(line), "code_review",
-                f"namespaced session must carry the classified job type as "
-                f"--trace-type by exact match:\n{line}",
-            )
+        self.assertEqual(lines, [], f"another profile's session was shipped; argv:\n{argv_text}")
+        self.assertEqual(
+            [l for l in argv_text.splitlines()
+             if l.startswith("jobs create") and "--help" not in l], [], argv_text)
+        self.assertNotIn("job-mx-1", argv_text)
+        ledger_path = os.path.join(self.dh, "state", "revenium", "revenium-hermes.ledger")
+        if os.path.exists(ledger_path):
+            self.assertNotIn(f"HERMES:{sid}:", Path(ledger_path).read_text())
+        log_text = Path(self.dh, "state", "revenium", "revenium-metering.log").read_text()
+        self.assertIn("other-profile 1", log_text)
 
     # ---- Test 2 (TRACE-02 positive) ----
 
@@ -676,9 +684,15 @@ class Phase28MultiplexTraceEndToEndTests(unittest.TestCase):
     def test_multiplex_named_profile_firing_default_idle_no_false_stall(self):
         """A named profile (gtm) with a recently-ended session and a fresh
         sentinel under ITS OWN .ready/ dir, alongside a wholly idle default
-        profile, must report liveness=firing/healthy=true — not the false
-        stalled verdict CR-02 produced by aggregating gtm's ended session
-        against the default profile's (empty) .ready/ dir."""
+        profile, must not produce the false stalled verdict CR-02 produced by
+        aggregating gtm's ended session against the default profile's (empty)
+        .ready/ dir.
+
+        Inverted by the third catalog review (one profile per process): this
+        used to expect liveness=firing from gtm's sentinel. The default
+        profile's classifier no longer handles gtm's sessions, so gtm's
+        session is left out of the sample and the idle default profile
+        reports liveness=idle, still healthy and still not stalled."""
         settle_seconds = 120
         self._registered_fixture()
         sid = "agent:gtm:sess-1"
@@ -692,11 +706,11 @@ class Phase28MultiplexTraceEndToEndTests(unittest.TestCase):
 
         self.assertEqual(
             result.returncode, 0,
-            f"expected exit 0 (firing), got {result.returncode}:\n{result.stdout}\n{result.stderr}",
+            f"expected exit 0 (idle), got {result.returncode}:\n{result.stdout}\n{result.stderr}",
         )
         data = json.loads(Path(status_file).read_text())
         self.assertTrue(data["healthy"], data)
-        self.assertEqual(data["liveness"], "firing", data)
+        self.assertEqual(data["liveness"], "idle", data)
         self.assertNotIn("brokenAt", data)
 
     def test_multiplex_named_profile_stalled_not_masked_by_healthy_default(self):
@@ -711,7 +725,14 @@ class Phase28MultiplexTraceEndToEndTests(unittest.TestCase):
         session to its own sentinel and only treats a sentinel-less session as
         evidence of a stall once it has aged past the bar at which
         hermes-report.sh stops waiting. A 5-second-old session with no sentinel
-        is still legitimately in flight, so it would prove nothing here."""
+        is still legitimately in flight, so it would prove nothing here.
+
+        Inverted by the third catalog review (one profile per process): this
+        used to expect liveness=stalled from gtm's missing sentinel. gtm's
+        classifier runs in gtm's own process, which reports its own
+        liveness; the default profile's verdict now rests on its own
+        session alone, which has its sentinel, so it is firing and healthy.
+        The fixture is unchanged."""
         settle_seconds = 120
         self._registered_fixture()
         default_sid = "default-sess-1"
@@ -731,18 +752,80 @@ class Phase28MultiplexTraceEndToEndTests(unittest.TestCase):
         result = self._run_plugin_status(scripts_dir, settle_seconds, status_file)
 
         self.assertEqual(
-            result.returncode, 2,
-            f"expected exit 2 (stalled), got {result.returncode}:\n{result.stdout}\n{result.stderr}",
+            result.returncode, 0,
+            f"expected exit 0 (firing), got {result.returncode}:\n{result.stdout}\n{result.stderr}",
         )
         data = json.loads(Path(status_file).read_text())
-        self.assertFalse(data["healthy"], data)
-        self.assertEqual(data["liveness"], "stalled", data)
-        self.assertIn("brokenAt", data)
+        self.assertTrue(data["healthy"], data)
+        self.assertEqual(data["liveness"], "firing", data)
+        self.assertNotIn("brokenAt", data)
 
     # ---- Test 7 (CR-01 regression: colon-safe ledger token-delta arithmetic) --
 
     def test_multiplex_second_tick_ledger_arithmetic_survives_colon_sid(self):
-        """CR-01 regression: hermes-report.sh's ledger token-delta arithmetic
+        """Inverted by the third catalog review (one profile per process).
+
+        CR-01 originally drove a gtm-owned, colon-bearing sid through two
+        default-profile ticks and asserted one completion and one ledger row
+        per tick. gtm's session is not this process's to report, so both
+        ticks must now exit 0 without the `unbound variable` crash, ship
+        nothing for it, leave the ledger without a line for it and count it
+        on each tick. CR-01's arithmetic coverage moved to
+        test_own_colon_sid_second_tick_ledger_arithmetic below, with a colon
+        sid this process owns."""
+        scripts_dir = self._build_scripts_dir()
+        shim_home, bin_dir, argv_log = self._build_fake_revenium()
+
+        sid = "agent:gtm:sess-1"
+        db_path = os.path.join(self.dh, "state.db")
+        _seed_sessions_db(db_path, [(sid, None, 100, 50)])
+
+        p = self.classifier._paths_for_session(sid)
+        self.classifier._write_job_marker(
+            sid,
+            {"agentic_job_id": "job-cr01-1", "job_name": "cr01 job",
+             "job_type": "debugging", "status": "SUCCESS", "failure_reason": ""},
+            p,
+        )
+        log_path = os.path.join(self.dh, "state", "revenium", "revenium-metering.log")
+        ledger_path = os.path.join(self.dh, "state", "revenium", "revenium-hermes.ledger")
+
+        result1 = self._run_reporter(scripts_dir, shim_home, bin_dir)
+        self.assertEqual(result1.returncode, 0, result1.stdout + result1.stderr)
+        argv_text_1 = self._read_argv_log(argv_log, result1)
+        self.assertEqual(_meter_completion_lines(argv_text_1, sid), [])
+        self.assertEqual(Path(log_path).read_text().count("other-profile 1"), 1)
+
+        conn = sqlite3.connect(db_path)
+        try:
+            conn.execute(
+                "UPDATE sessions SET input_tokens = ?, output_tokens = ? WHERE id = ?",
+                (200, 100, sid),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        result2 = self._run_reporter(scripts_dir, shim_home, bin_dir)
+        self.assertEqual(
+            result2.returncode, 0,
+            f"reporter must not crash on tick 2 for a colon-bearing sid; "
+            f"stdout={result2.stdout}\nstderr={result2.stderr}",
+        )
+        self.assertNotIn("unbound variable", result2.stderr)
+        argv_text_2 = self._read_argv_log(argv_log, result2)
+        self.assertEqual(_meter_completion_lines(argv_text_2, sid), [])
+        self.assertNotIn("job-cr01-1", argv_text_2)
+        self.assertEqual(Path(log_path).read_text().count("other-profile 1"), 2)
+        if os.path.exists(ledger_path):
+            self.assertNotIn(f"HERMES:{sid}:", Path(ledger_path).read_text())
+
+    def test_own_colon_sid_second_tick_ledger_arithmetic(self):
+        """Companion to the inverted test above, keeping CR-01's coverage: a
+        colon-bearing sid this process DOES own (`agent:main:` is the default
+        slot) must still survive the second tick's ledger arithmetic.
+
+        CR-01 regression: hermes-report.sh's ledger token-delta arithmetic
         must not crash or misparse on a namespaced (colon-bearing) sid's
         SECOND report tick, when a prior ledger row already exists for that
         sid. Reproduces the review's exact repro: seed a session, report it
@@ -753,7 +836,7 @@ class Phase28MultiplexTraceEndToEndTests(unittest.TestCase):
         scripts_dir = self._build_scripts_dir()
         shim_home, bin_dir, argv_log = self._build_fake_revenium()
 
-        sid = "agent:gtm:sess-1"
+        sid = "agent:main:sess-1"
         db_path = os.path.join(self.dh, "state.db")
         _seed_sessions_db(db_path, [(sid, None, 100, 50)])
 

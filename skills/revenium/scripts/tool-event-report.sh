@@ -80,6 +80,7 @@ main() {
   local reported_count=0
   local skipped_count=0
   local held_count=0
+  local other_profile_count=0
   local attributed_count=0
   local unassigned_count=0
   local roots_resolved=0
@@ -465,6 +466,30 @@ def _no_job_decision(root, d, event_ts):
     return ("", "hold-expired")
 
 
+_other_profile_cache = {}
+
+
+def _other_profile(sid, root):
+    """True when the row's session, or its root, resolves to another profile's
+    markers directory. One profile per process: on a multiplexed gateway the
+    tool hooks spool every profile's calls here, and shipping one would report
+    it under this profile's credentials and consent. A resolver that failed to
+    load, or any error, means "own", today's fail-open."""
+    if _resolver is None or not process_markers_dir:
+        return False
+    own = os.path.normpath(process_markers_dir)
+    for candidate in ((sid,) if root == sid else (sid, root)):
+        if candidate not in _other_profile_cache:
+            try:
+                resolved = _resolver(candidate, process_markers_dir or None)
+                _other_profile_cache[candidate] = bool(resolved) and os.path.normpath(resolved) != own
+            except Exception:
+                _other_profile_cache[candidate] = False
+        if _other_profile_cache[candidate]:
+            return True
+    return False
+
+
 def _decide(row):
     """(root, workflow_id, basis, hold, notice) for one unledgered row.
 
@@ -474,6 +499,9 @@ def _decide(row):
     sid = row["sid"]
     root = sid if db_contended else (_root_of(sid) or sid)
     ts = row["ts"]
+    if _other_profile(sid, root):
+        # Not a hold: never shipped or ledgered here, only counted.
+        return (root, "", "", "other-profile", "")
     if row["sid_source"] != "payload":
         # Tier-2/3 session ids are guesses (and records from before the hook
         # stamped provenance have none): a guess must never pick a job.
@@ -522,7 +550,7 @@ out = []
 probe_needed = 0
 for row in pending:
     root, workflow_id, basis, hold, notice = _decide(row)
-    if workflow_id or hold:
+    if workflow_id or (hold and hold != "other-profile"):
         probe_needed = 1
     out.append("|".join([
         row["sid"], row["tcid"], row["tool"], row["ts_iso"], str(row["dur"]), row["success"],
@@ -562,6 +590,13 @@ PY
           probe_needed=1
           if supports_flag "meter tool-event" "--workflow-id"; then workflow_capable=true; fi
         fi
+        continue
+      fi
+
+      # Another profile's event: checked before the capability override below,
+      # which would otherwise clear the marker and ship the row unattributed.
+      if [[ "${hold}" == "other-profile" ]]; then
+        ((other_profile_count++)) || true
         continue
       fi
 
@@ -679,12 +714,16 @@ PY
         fi
         info "Reported: sid=${sid} tool=${tool} tool_call_id=${tcid} success=${success_flag} job=${workflow_id:-none} basis=${basis}"
       else
-        warn "Failed: sid=${sid} tcid=${tcid} exit=${cmd_exit} output=${cmd_output}"
+        warn "Failed: sid=${sid} tcid=${tcid} exit=${cmd_exit} output=$(log_excerpt "${cmd_output}")"
       fi
     done <<< "${rows}"
   fi
 
-  info "=== Done. Reported ${reported_count}, skipped ${skipped_count}. Held ${held_count}; attributed ${attributed_count}, unassigned ${unassigned_count}; roots resolved ${roots_resolved}. ==="
+  local other_profile_note=""
+  if [[ "${other_profile_count}" -gt 0 ]]; then
+    other_profile_note=" Other-profile ${other_profile_count}."
+  fi
+  info "=== Done. Reported ${reported_count}, skipped ${skipped_count}. Held ${held_count}; attributed ${attributed_count}, unassigned ${unassigned_count}; roots resolved ${roots_resolved}.${other_profile_note} ==="
 }
 
 main "$@"

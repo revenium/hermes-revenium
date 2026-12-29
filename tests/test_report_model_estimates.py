@@ -157,8 +157,14 @@ def _multiplexed_state_db(profile_config):
 
 
 class OwningProfileOptInTests(unittest.TestCase):
-    """On a multiplexed host the reporter reads the opt-in from the profile
-    that owns the session, never from the reporting process's config.json."""
+    """On a multiplexed host the reporter used to read the opt-in from the
+    profile that owns the session.
+
+    Inverted by the third catalog review (one profile per process): a session
+    another profile owns is skipped outright, so neither profile's opt-in can
+    make this process report it. Both cases keep their fixtures and now
+    expect no `jobs outcome` at all (the runner's exactly-one check reports
+    the zero it found)."""
 
     _run_one_outcome = p38.TestPhase38ReporterPath._run_one_outcome
 
@@ -172,13 +178,13 @@ class OwningProfileOptInTests(unittest.TestCase):
             )
 
     def test_owning_profile_opted_in_process_not(self):
-        argv = self._run('rme-mux-001', None, {'llmOutcomeEvaluation': OPTED_IN})
-        self.assertEqual(argv[argv.index('--outcome-value') + 1], '446.25')
+        with self.assertRaisesRegex(AssertionError, r'"jobs outcome" invocation, got 0:'):
+            self._run('rme-mux-001', None, {'llmOutcomeEvaluation': OPTED_IN})
 
     def test_process_opted_in_owning_profile_not(self):
-        argv = self._run('rme-mux-002', {'llmOutcomeEvaluation': OPTED_IN},
-                         {'llmOutcomeEvaluation': {'experimentalReportEstimates': True}})
-        self.assertNotIn('--outcome-value', argv)
+        with self.assertRaisesRegex(AssertionError, r'"jobs outcome" invocation, got 0:'):
+            self._run('rme-mux-002', {'llmOutcomeEvaluation': OPTED_IN},
+                      {'llmOutcomeEvaluation': {'experimentalReportEstimates': True}})
 
 
 class OutcomeMetricsOptInTests(om._Base):

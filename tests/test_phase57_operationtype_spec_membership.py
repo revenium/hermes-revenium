@@ -382,7 +382,10 @@ class SoleOtherEmitterTests(unittest.TestCase):
         scripts_dir = SKILL / 'scripts'
         pattern = re.compile(r'--operation-type\s+"([^"]+)"')
         found = []
-        for sh_file in sorted(scripts_dir.glob('*.sh')):
+        # The legacy installers moved to installer/ but are still shipped by a
+        # clone install, so they stay inside this invariant.
+        sh_files = sorted(scripts_dir.glob('*.sh')) + sorted((ROOT / 'installer').glob('*.sh'))
+        for sh_file in sh_files:
             text = sh_file.read_text(encoding='utf-8')
             for lineno, line in enumerate(text.splitlines(), start=1):
                 stripped = line.strip()
@@ -850,12 +853,18 @@ class SoleOtherEmitterTests(unittest.TestCase):
         # Consent gate (2026-12-14): one exit_without_consent line near the
         # top of each reporter (+1): 2398->2399, 5989->5990, 6353->6354;
         # api-event-report.sh 2278->2279. Pure shift.
+        # Bounded failure lines (2026-12-29): the per-marker failure branch
+        # drops its `Command:` argv dump (-1 above the markerless site):
+        # 6354->6353. The aux and per-marker sites do not move. Pure shift.
+        # Profile binding (2026-12-29): the other-profile skips added ahead
+        # of each site shift all four: 2399->2421, 5990->6080, 6353->6443;
+        # api-event-report.sh 2279->2284. Same four values. Pure shift.
         found_locations = {(f, l) for f, l, _v in found}
         expected_locations = {
-            ('hermes-report.sh', 2399),
-            ('hermes-report.sh', 5990),
-            ('hermes-report.sh', 6354),
-            ('api-event-report.sh', 2279),
+            ('hermes-report.sh', 2421),
+            ('hermes-report.sh', 6080),
+            ('hermes-report.sh', 6443),
+            ('api-event-report.sh', 2284),
         }
         self.assertEqual(
             found_locations, expected_locations,

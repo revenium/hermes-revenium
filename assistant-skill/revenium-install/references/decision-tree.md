@@ -16,6 +16,12 @@ Cause: `hermes skills install` ships `SKILL.md` plus only the support files
 `SKILL.md` names as bundle-relative paths, from an allowlist of directories that
 excludes `plugins/` entirely. It never ships `scripts/` or `plugins/`.
 
+The installers are not in `skills/revenium/` at all: they live in the
+repository's `installer/` directory, so a plugin catalog or tap install has no
+`scripts/install.sh` either. Only a clone install copies them into
+`~/.hermes/skills/revenium/scripts/`. For the catalog plugin, run
+`hermes plugins enable revenium` and `hermes plugins config revenium` instead.
+
 `references/bootstrap.sh` no longer downloads the missing directories. Clone
 the repository and run its installer:
 
@@ -161,24 +167,26 @@ bash ~/.hermes/skills/revenium/scripts/uninstall-cron.sh
 
 ---
 
-## Multiplex mode: a profile's markers/sentinels land in the wrong home
+## Multiplex mode: only the default profile is metered
 
-Cause (BUG-4 class): in `gateway.multiplex_profiles: true`, one gateway serves
-every profile and sessions are namespaced `agent:<profile>:…`. A classifier that
-resolved paths only from the process `HERMES_HOME` would write every profile's
-markers into the default home, so the per-profile cron never sees them.
+Cause: in `gateway.multiplex_profiles: true`, one gateway serves every profile.
+Revenium binds classification, reporting and consent to the profile the process
+runs in, so that gateway classifies and meters only the default profile's
+sessions. Sessions owned by other profiles, and their subagents, are skipped on
+purpose: no model call, no marker, nothing reported, no ledger line.
 
-Expected behavior: the classifier resolves the owning profile's
-home/state.db/markers/`.ready` **per session** from the namespace. Verify markers
-are landing under the owning profile:
+Check the skip counts in the default profile's log:
 
 ```sh
-ls -1 ~/.hermes/profiles/gtm/state/revenium/markers/ | head       # profile's own markers
-ls -1 ~/.hermes/state/revenium/markers/ | head                    # default home (should NOT hold agent:gtm:* files)
+grep -E 'other-profile|Other-profile' ~/.hermes/state/revenium/revenium-metering.log | tail -5
 ```
 
-If markers for a namespaced session are in the default home, the plugin is stale.
-Re-install it and restart the gateway:
+A non-zero count is expected on a multiplexed gateway. To meter those profiles,
+run one gateway per profile (each with its own `HERMES_HOME`) and install
+Revenium in each.
+
+If markers for another profile's sessions appear in the default home, the
+plugin is stale. Re-install it and restart the gateway:
 
 ```sh
 bash ~/.hermes/skills/revenium/scripts/install-plugin.sh

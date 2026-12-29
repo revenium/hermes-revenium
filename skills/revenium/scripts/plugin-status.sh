@@ -185,6 +185,11 @@ if ${registered}; then
   # resolve-markers-dir.py alongside this script) resolves every sid to the
   # single default ready dir, reproducing this script's pre-fix behavior
   # exactly — never a new failure mode.
+  #
+  # One profile per process (third catalog review): the classifier and cron
+  # of this profile skip sessions another profile owns, so those sessions
+  # (and their subagents) are left out of the sample entirely. Their own
+  # profile's process reports its liveness.
   LIVENESS_OUTPUT=$(
     STATE_DB="${STATE_DB}" \
     MARKERS_READY_DIR="${MARKERS_READY_DIR}" \
@@ -246,6 +251,63 @@ def ready_dir_for(sid):
     return str(Path(resolved) / '.ready')
 
 
+_parents = None
+
+
+def _parent_of(sid):
+    """parent_session_id, or None. One read per run; an older state.db with no
+    parent_session_id column, or any error, means no parents."""
+    global _parents
+    if _parents is None:
+        _parents = {}
+        if state_db and os.path.isfile(state_db):
+            try:
+                pconn = sqlite3.connect(state_db)
+                try:
+                    for rid, rparent in pconn.execute(
+                            "SELECT id, parent_session_id FROM sessions "
+                            "WHERE parent_session_id IS NOT NULL"):
+                        if rid is not None and rparent is not None:
+                            _parents[str(rid)] = str(rparent)
+                finally:
+                    pconn.close()
+            except Exception:
+                _parents = {}
+    return _parents.get(str(sid))
+
+
+def other_profile(sid):
+    """True when sid, or the root of its parent chain, belongs to another
+    profile. One profile per process: that profile's own classifier writes (or
+    misses) its sentinels and markers, so its sessions are evidence neither of
+    firing nor of a stall here. Resolver unavailable or any error: own."""
+    if _resolver is None or not process_markers_dir:
+        return False
+    key = str(sid)
+    if key not in _other_profile_cache:
+        _other_profile_cache[key] = _other_profile_uncached(key)
+    return _other_profile_cache[key]
+
+
+_other_profile_cache = {}
+
+
+def _other_profile_uncached(sid):
+    own = Path(process_markers_dir)
+    try:
+        current = sid
+        for _ in range(11):
+            if Path(_resolver(current, process_markers_dir or None)) != own:
+                return True
+            parent = _parent_of(current)
+            if parent is None:
+                return False
+            current = parent
+    except Exception:
+        return False
+    return False
+
+
 recent_ended = 0
 ready_dirs_seen = set()
 rows = []
@@ -278,7 +340,7 @@ missing_pending = 0
 now = time.time()
 for row in rows:
     sid = row[0] if row else None
-    if not sid:
+    if not sid or other_profile(sid):
         continue
     recent_ended += 1
     rd = ready_dir_for(sid)
@@ -345,6 +407,8 @@ if state_db and os.path.isfile(state_db):
     except Exception:
         turn_sessions = {}
 
+for sid_row in [k for k in turn_sessions if other_profile(k)]:
+    del turn_sessions[sid_row]
 recent_turns = len(turn_sessions)
 sessions_with_marker = 0
 settled_turn_sessions = 0
@@ -626,7 +690,7 @@ echo
 
 if [[ "${registered}" != "true" ]]; then
   echo "✗ Plugin is NOT registered. Run:"
-  echo "  bash ${SCRIPT_DIR}/install-plugin.sh"
+  echo "  $(installer_hint install-plugin.sh)"
   EXIT_CODE=1
 elif [[ "${liveness}" == "stalled" ]]; then
   echo "✗ Plugin is registered but the classifier is NOT firing (stalled)."
@@ -648,7 +712,7 @@ elif [[ "${liveness}" == "stalled" ]]; then
   echo "                                   reopen the app. Restarting the gateway does"
   echo "                                   NOT touch these, and on a desktop host the"
   echo "                                   gateway usually serves only the default home."
-  echo "    2. Re-run: bash ${SCRIPT_DIR}/install-plugin.sh"
+  echo "    2. Re-run: $(installer_hint install-plugin.sh)"
   EXIT_CODE=2
 else
   echo "✓ Plugin is registered. Liveness: ${liveness}."
@@ -694,7 +758,7 @@ if [[ "${PLUGIN_BROKEN_TRANSITION}" == "true" ]]; then
   else
     VERDICT_DESC="registered but not firing (liveness=${liveness})"
   fi
-  NOTIFY_MSG="Revenium classifier plugin health check FAILED — ${VERDICT_DESC}. Restart the process serving this profile (gateway, or the Hermes desktop app if it spawned a '--profile <p> serve'), then re-run: bash ${SCRIPT_DIR}/install-plugin.sh"
+  NOTIFY_MSG="Revenium classifier plugin health check FAILED — ${VERDICT_DESC}. Restart the process serving this profile (gateway, or the Hermes desktop app if it spawned a '--profile <p> serve'), then re-run: $(installer_hint install-plugin.sh)"
 
   if [[ -n "${NOTIFY_CHANNEL}" && -n "${NOTIFY_TARGET}" ]]; then
     if command -v hermes >/dev/null 2>&1; then

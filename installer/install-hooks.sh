@@ -5,8 +5,19 @@ set -euo pipefail
 # re-based heredoc (no PyYAML), and is a no-op on re-run (D-01, D-02).
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The catalog subdir (skills/revenium) must not ship installers, so a checkout
+# keeps them in installer/ and reaches the skill's common.sh from there; an
+# installed bundle carries them next to it.
+if [[ -f "${SCRIPT_DIR}/common.sh" ]]; then
+  REVENIUM_COMMON_SH="${SCRIPT_DIR}/common.sh"
+elif [[ -f "${SCRIPT_DIR}/../skills/revenium/scripts/common.sh" ]]; then
+  REVENIUM_COMMON_SH="${SCRIPT_DIR}/../skills/revenium/scripts/common.sh"
+else
+  echo "ERROR: common.sh not found at ${SCRIPT_DIR}/common.sh or ${SCRIPT_DIR}/../skills/revenium/scripts/common.sh" >&2
+  exit 1
+fi
 # shellcheck source=/dev/null
-source "${SCRIPT_DIR}/common.sh"
+source "${REVENIUM_COMMON_SH}"
 
 ensure_path
 
@@ -143,7 +154,7 @@ print_approval_banner() {
       tool-usage analytics never reach Revenium even with the cron running.
 
   Diagnose anytime with:
-    bash SCRIPT_DIR/hooks-status.sh
+    bash HOOKS_STATUS_SH
 
   If you want to skip the per-install approval prompt entirely, set
   `hooks_auto_accept: true` at the top level of the Hermes hook configuration.
@@ -179,7 +190,7 @@ if ${present}; then
     # Print the banner even on the no-op fast-path. Most operators run
     # install-hooks.sh expecting the loud reminder; suppressing it because
     # the registration is already done was misleading.
-    sed -e "s|SCRIPT_DIR|${SCRIPT_DIR}|g" < <(print_approval_banner)
+    sed -e "s|HOOKS_STATUS_SH|${SKILL_DIR}/scripts/hooks-status.sh|g" < <(print_approval_banner)
   fi
   exit 0
 fi
@@ -405,7 +416,7 @@ fi
 if ${AUTO_ACCEPT}; then
   echo "✓ hooks_auto_accept enabled — hooks fire without an approval prompt (gateway-ready)."
 else
-  sed -e "s|SCRIPT_DIR|${SCRIPT_DIR}|g" < <(print_approval_banner)
+  sed -e "s|HOOKS_STATUS_SH|${SKILL_DIR}/scripts/hooks-status.sh|g" < <(print_approval_banner)
 fi
 
-echo "To uninstall: bash ${SKILL_DIR}/scripts/uninstall-hooks.sh"
+echo "To uninstall: bash ${SCRIPT_DIR}/uninstall-hooks.sh"

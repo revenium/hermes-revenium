@@ -42,7 +42,8 @@ def _code_lines(path):
 class CapabilityProbeIdiomTests(unittest.TestCase):
     def test_no_raw_help_grep_probes_in_shipped_scripts(self):
         offenders = []
-        for script in sorted(SCRIPTS.glob('*.sh')):
+        # installer/ holds the legacy installers a clone install still ships.
+        for script in sorted(SCRIPTS.glob('*.sh')) + sorted((ROOT / 'installer').glob('*.sh')):
             for lineno, line in _code_lines(script):
                 if RAW_PROBE.search(line):
                     offenders.append(f'{script.name}:{lineno}: {line.strip()}')

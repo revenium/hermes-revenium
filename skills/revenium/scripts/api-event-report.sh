@@ -904,6 +904,7 @@ main() {
   local reported_count=0
   local held_sessions=0
   local legacy_skipped_sessions=0
+  local other_profile_skipped_sessions=0
   local dup_skipped_events=0
 
   local now
@@ -1294,6 +1295,31 @@ PY
     local session_gate="shipped"
     local session_legacy_owned=false
 
+    # One profile per process, checked before anything else for the session:
+    # a session (or a session whose root) another profile owns is that
+    # profile's to report, under its own credentials and consent. No owner
+    # record is claimed, no shadow row written, nothing shipped or ledgered;
+    # it is counted in the Done line. The directories and root resolved here
+    # are reused below rather than resolved again.
+    local session_markers_dir
+    session_markers_dir="$(resolve_markers_dir "${sid}")"
+    [[ -z "${session_markers_dir}" ]] && session_markers_dir="${MARKERS_DIR}"
+    local root_sid
+    root_sid="$(get_root_session_id "${sid}")"
+    [[ -z "${root_sid}" ]] && root_sid="${sid}"
+    local root_markers_dir
+    if [[ "${root_sid}" == "${sid}" ]]; then
+      root_markers_dir="${session_markers_dir}"
+    else
+      root_markers_dir="$(resolve_markers_dir "${root_sid}")"
+      [[ -z "${root_markers_dir}" ]] && root_markers_dir="${MARKERS_DIR}"
+    fi
+    if markers_dir_is_other_profile "${session_markers_dir}" \
+       || markers_dir_is_other_profile "${root_markers_dir}"; then
+      ((other_profile_skipped_sessions++)) || true
+      continue
+    fi
+
     # D-09 partition: session-level skip, checked BEFORE the settle gate —
     # this is the whole of the no-overlap guarantee between the two paths.
     #
@@ -1367,10 +1393,6 @@ PY
       fi
     fi
 
-    local session_markers_dir
-    session_markers_dir="$(resolve_markers_dir "${sid}")"
-    [[ -z "${session_markers_dir}" ]] && session_markers_dir="${MARKERS_DIR}"
-
     local ready_dir
     ready_dir="$(_ready_dir_for_markers_dir "${session_markers_dir}")"
 
@@ -1417,20 +1439,10 @@ except Exception:
     fi
 
     # Attribution flags resolved ONCE per session (not per event), mirroring
-    # hermes-report.sh's own per-session-loop cost discipline.
-    local root_sid
-    root_sid="$(get_root_session_id "${sid}")"
-    [[ -z "${root_sid}" ]] && root_sid="${sid}"
-
+    # hermes-report.sh's own per-session-loop cost discipline. root_sid and
+    # root_markers_dir were resolved by the ownership check above.
     local root_trace_type=""
     if [[ "${TRACE_TYPE_CLI_CAPABLE}" == "true" ]]; then
-      local root_markers_dir
-      if [[ "${root_sid}" == "${sid}" ]]; then
-        root_markers_dir="${session_markers_dir}"
-      else
-        root_markers_dir="$(resolve_markers_dir "${root_sid}")"
-        [[ -z "${root_markers_dir}" ]] && root_markers_dir="${MARKERS_DIR}"
-      fi
       root_trace_type=$(
         ROOT_SID="${root_sid}" MARKERS_DIR="${root_markers_dir}" python3 - <<'PY' 2>/dev/null
 import json, os
@@ -1475,14 +1487,7 @@ PY
     # by, and when the CLI lacks the flag.
     local root_trace_name=""
     if [[ "${TRACE_NAME_CLI_CAPABLE}" == "true" ]]; then
-      local name_markers_dir
-      if [[ "${root_sid}" == "${sid}" ]]; then
-        name_markers_dir="${session_markers_dir}"
-      else
-        name_markers_dir="$(resolve_markers_dir "${root_sid}")"
-        [[ -z "${name_markers_dir}" ]] && name_markers_dir="${MARKERS_DIR}"
-      fi
-      root_trace_name="$(resolve_trace_name_at "${name_markers_dir}/${root_sid}.jsonl" "${root_sid}")"
+      root_trace_name="$(resolve_trace_name_at "${root_markers_dir}/${root_sid}.jsonl" "${root_sid}")"
     fi
 
     local source_env=""
@@ -2398,7 +2403,7 @@ PY
         ((reported_count++)) || true
         info "Reported: sid=${sid_r} api_request_id=${arid_r} model=${model_r} task_type=${task_type_r} operation_type=${operation_type_r}"
       else
-        warn "Failed: sid=${sid_r} api_request_id=${arid_r} exit=${cmd_exit} output=${cmd_output}"
+        warn "Failed: sid=${sid_r} api_request_id=${arid_r} exit=${cmd_exit} output=$(log_excerpt "${cmd_output}")"
       fi
     done <<< "${rows}"
 
@@ -2495,7 +2500,11 @@ PY
 
   rm -f "${_env_map_file}" 2>/dev/null || true
 
-  info "=== Done. Reported ${reported_count}, held-sessions=${held_sessions}, legacy-skipped-sessions=${legacy_skipped_sessions}, duplicate-skipped-events=${dup_skipped_events}. ==="
+  if [[ "${other_profile_skipped_sessions}" -gt 0 ]]; then
+    info "=== Done. Reported ${reported_count}, held-sessions=${held_sessions}, legacy-skipped-sessions=${legacy_skipped_sessions}, duplicate-skipped-events=${dup_skipped_events}, other-profile-skipped-sessions=${other_profile_skipped_sessions}. ==="
+  else
+    info "=== Done. Reported ${reported_count}, held-sessions=${held_sessions}, legacy-skipped-sessions=${legacy_skipped_sessions}, duplicate-skipped-events=${dup_skipped_events}. ==="
+  fi
 }
 
 main "$@"

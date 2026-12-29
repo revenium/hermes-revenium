@@ -46,9 +46,14 @@ will prompt for it (or take `REVENIUM_*` env vars with `--non-interactive`).
 `hermes skills install` ships `SKILL.md` plus only the support files `SKILL.md`
 names as bundle-relative paths, not `scripts/` and never `plugins/`, which
 Hermes disallows in a skill bundle. `references/bootstrap.sh` no longer
-downloads them. If `~/.hermes/skills/revenium/scripts/install.sh` does not exist,
-have the operator clone the repository and run its installer in their own
-terminal (fleet and credential flags pass straight through):
+downloads them. The installers (`install.sh`, `install-hooks.sh`,
+`install-cron.sh`, `install-plugin.sh` and the two `uninstall-` scripts) live in
+the repository's `installer/` directory, outside `skills/revenium/`, so the
+plugin catalog and tap installs do not carry them either; only a clone install
+copies them into `~/.hermes/skills/revenium/scripts/`. If
+`~/.hermes/skills/revenium/scripts/install.sh` does not exist, have the operator
+clone the repository and run its installer in their own terminal (fleet and
+credential flags pass straight through):
 
 ```sh
 git clone --depth 1 https://github.com/revenium/hermes-revenium.git ~/hermes-revenium
@@ -94,8 +99,10 @@ The same install supports both modes without extra flags:
 - **One process per profile** (default): each gateway runs with its own
   `HERMES_HOME`.
 - **Multiplexed single gateway** (`gateway.multiplex_profiles: true`): one
-  gateway serves all profiles; the classifier resolves each profile's own
-  home/state.db/markers per session from the `agent:<profile>:…` namespace.
+  gateway serves all profiles, but Revenium classifies and meters only the
+  default profile's sessions. Other profiles' sessions are skipped and counted
+  (`other-profile N` in the reporters' Done lines). Recommend one gateway per
+  profile when every profile must be metered.
 
 ## Verify (always do this — a silent install is the failure mode)
 

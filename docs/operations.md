@@ -37,9 +37,9 @@ Run each script with Bash from `~/.hermes/skills/revenium/scripts/` after checki
 |---|---|
 | `clear-halt.sh` | Clear all halts or use `--rule-id <id>` for one rule. A saved `windowKey` prevents another halt for that rule in the same window. Without a key, the next check can halt the agent again. |
 | `prune-markers.sh` | Preview with `--dry-run`. Run periodically by hand to remove eligible markers and event files (default 30 days), old API ledger entries and unlocked assessments (`REVENIUM_ASSESSMENT_RETENTION_DAYS`, default 90 days). Cron never runs it. |
-| `install-cron.sh` / `uninstall-cron.sh` | Manage the per-minute crontab entry |
-| `install-hooks.sh` / `uninstall-hooks.sh` | Manage the three shell hooks in `config.yaml` |
-| `install-plugin.sh` | Copy the classifier into `~/.hermes/plugins/` and restart the gateway |
+| `install-cron.sh` / `uninstall-cron.sh` | Manage the per-minute crontab entry (clone install only) |
+| `install-hooks.sh` / `uninstall-hooks.sh` | Manage the three shell hooks in `config.yaml` (clone install only) |
+| `install-plugin.sh` | Copy the classifier into `~/.hermes/plugins/` and restart the gateway (clone install only) |
 | `setup-guardrails.sh` | Creates or reuses a budget rule. Use `--interactive` to replace existing rules. Cancel at the existing-rule prompt to leave them unchanged. |
 | `correct-assessment.sh` | Use `--job-id`, `--value`, `--currency` and `--reason` to append a local correction and a remote revision. Optional `--value-low` and `--value-high` default to the stated value. Preview with `--dry-run`. |
 

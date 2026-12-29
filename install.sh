@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # install.sh — repo-clone install entry point.
-# Run after `git clone`: copies the skill bundle from this checkout into
-# ~/.hermes/skills/revenium/, then hands off to the bundled
-# scripts/install.sh which wires up credentials, plugin, hooks, guardrail
-# rules, cron, and the gateway restart. All flags pass straight through.
-# (If the skill is already on the host, run scripts/install.sh directly.)
+# Run after `git clone`: assembles the skill bundle from skills/revenium plus
+# the legacy installers in installer/, copies it into ~/.hermes/skills/revenium/,
+# then hands off to the bundled scripts/install.sh which wires up credentials,
+# plugin, hooks, guardrail rules, cron and the gateway restart. All flags pass
+# straight through. (If the skill is already on the host from a clone install,
+# run scripts/install.sh directly.)
+#
+# The installers live outside skills/revenium because the plugin catalog
+# installs that directory as is, and catalog installs must not carry code that
+# approves hooks, restarts the gateway or writes CLI credentials.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -61,9 +66,27 @@ if (( ${#missing[@]} > 0 )); then
   exit 1
 fi
 
+if ! ls "${REPO_ROOT}/installer/"*.sh >/dev/null 2>&1; then
+  echo "ERROR: ${REPO_ROOT}/installer/ is missing; this checkout is incomplete." >&2
+  echo "Setup aborted. No files were written." >&2
+  exit 1
+fi
+
+# Assemble the bundle in a staging dir first, so consent runs with the NEW
+# bundle's scripts and the installed copy is replaced only after it succeeds.
+STAGE="$(mktemp -d "${TMPDIR:-/tmp}/revenium-install.XXXXXX")"
+trap 'rm -rf "${STAGE}"' EXIT
+cp -R "${REPO_ROOT}/skills/revenium" "${STAGE}/revenium"
+cp "${REPO_ROOT}/installer/"*.sh "${STAGE}/revenium/scripts/"
+# Prune the stale hooks/ tree from the bulk skill copy — superseded by plugins/ (06-02 / G-01 closure).
+rm -rf "${STAGE}/revenium/hooks"
+# Drop any __pycache__ carried in by cp -R — stale .pyc can shadow updated source.
+find "${STAGE}/revenium" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
+chmod +x "${STAGE}/revenium/scripts/"*.sh
+
 # Record consent with the NEW bundle's rules before replacing the old one. If
 # the operator cannot answer here, the installed scripts stay as they were.
-if ! bash "${REPO_ROOT}/skills/revenium/scripts/install.sh" --consent-only "$@"; then
+if ! bash "${STAGE}/revenium/scripts/install.sh" --consent-only "$@"; then
   echo "Setup aborted. The installed skill was not changed." >&2
   exit 1
 fi
@@ -77,11 +100,7 @@ mkdir -p "${HOME}/.hermes/skills"
 find "${HOME}/.hermes/skills" -maxdepth 1 -type d -name 'revenium.*' -print -exec rm -rf {} + 2>/dev/null || true
 
 rm -rf "${TARGET_DIR}"
-cp -R "${REPO_ROOT}/skills/revenium" "${TARGET_DIR}"
-# Prune the stale hooks/ tree from the bulk skill copy — superseded by plugins/ (06-02 / G-01 closure).
-rm -rf "${TARGET_DIR}/hooks"
-# Drop any __pycache__ carried in by cp -R — stale .pyc can shadow updated source.
-find "${TARGET_DIR}" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
+cp -R "${STAGE}/revenium" "${TARGET_DIR}"
 chmod +x "${TARGET_DIR}/scripts/"*.sh
 
 STATE_DIR_DEFAULT="${REVENIUM_STATE_DIR:-${HOME}/.hermes/state/revenium}"
@@ -120,9 +139,12 @@ echo "Copied skill bundle to ${TARGET_DIR}"
 echo ""
 
 # quick-260606: hand off to the single installer. install.sh now does exactly
-# one thing the installer cannot — copy the bundle from this repo checkout onto the
+# one thing the installer cannot — assemble the bundle from this checkout and copy it onto the
 # host — and then delegates ALL wiring (credentials, plugin, hooks, guardrail rules,
 # cron, gateway restart) to install.sh so there is one source of truth and one
 # command for the user. All flags (--hard-limit/--period, --non-interactive,
 # --shadow-mode, --skip-guardrails, --skip-cron, --no-restart) pass straight through.
+# exec replaces this shell, so the EXIT trap would never run: clean up first.
+rm -rf "${STAGE}"
+trap - EXIT
 exec bash "${TARGET_DIR}/scripts/install.sh" "$@"

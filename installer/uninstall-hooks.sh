@@ -5,8 +5,19 @@ set -euo pipefail
 # Sources common.sh (unlike uninstall-cron.sh) because it needs HERMES_HOME / HOOKS_CONFIG_FILE.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The catalog subdir (skills/revenium) must not ship installers, so a checkout
+# keeps them in installer/ and reaches the skill's common.sh from there; an
+# installed bundle carries them next to it.
+if [[ -f "${SCRIPT_DIR}/common.sh" ]]; then
+  REVENIUM_COMMON_SH="${SCRIPT_DIR}/common.sh"
+elif [[ -f "${SCRIPT_DIR}/../skills/revenium/scripts/common.sh" ]]; then
+  REVENIUM_COMMON_SH="${SCRIPT_DIR}/../skills/revenium/scripts/common.sh"
+else
+  echo "ERROR: common.sh not found at ${SCRIPT_DIR}/common.sh or ${SCRIPT_DIR}/../skills/revenium/scripts/common.sh" >&2
+  exit 1
+fi
 # shellcheck source=/dev/null
-source "${SCRIPT_DIR}/common.sh"
+source "${REVENIUM_COMMON_SH}"
 
 HOOK_TAG="# hermes-revenium-hooks"
 

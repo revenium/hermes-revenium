@@ -153,7 +153,7 @@ if crontab -l 2>/dev/null | grep hermes-revenium-metering; then
   :
 else
   echo "!! NO metering cron line — nothing ever ships on its own."
-  echo "   Fix: bash ${SKILL_DIR}/scripts/install-cron.sh"
+  echo "   Fix: $(installer_hint install-cron.sh)"
 fi
 
 # ---------------------------------------------------------------------------

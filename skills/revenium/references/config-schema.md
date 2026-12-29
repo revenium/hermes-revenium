@@ -261,7 +261,7 @@ Changing the accepted set requires code review. `revenium jobs roi <id>` does no
 
 #### Opting model estimates in (`reportModelEstimates`)
 
-Set both `reportModelEstimates` and `experimentalReportEstimates` to JSON `true` inside `llmOutcomeEvaluation` to allow `MODEL_ESTIMATED` values. The classifier marks eligible estimates `reportable`. `hermes-report.sh` sends the outcome value and `outcome-metrics-report.sh` appends it to the Outcome timeline. Both scripts recheck the flags before sending a model estimate. Turning either off withholds pending model values, including queued timeline entries. On a multiplexed host the outcome check uses the owning profile's `config.json`.
+Set both `reportModelEstimates` and `experimentalReportEstimates` to JSON `true` inside `llmOutcomeEvaluation` to allow `MODEL_ESTIMATED` values. The classifier marks eligible estimates `reportable`. `hermes-report.sh` sends the outcome value and `outcome-metrics-report.sh` appends it to the Outcome timeline. Both scripts recheck the flags before sending a model estimate. Turning either off withholds pending model values, including queued timeline entries. The outcome check reads this profile's own `config.json`; a session another profile owns is never reported here.
 
 This exception applies only to `MODEL_ESTIMATED`. Invalid classes, estimates of causal effects and abstentions remain ineligible. The metadata still identifies the source as `basis.evidence: MODEL_ESTIMATED`.
 
