@@ -464,7 +464,6 @@ EOF
     --metric-type TOTAL_COST
     --window-type "${period}"
     --action BLOCK
-    --group-by AGENT
     --warn-threshold "${warn_threshold}"
     --hard-limit "${hard_limit}"
   )
@@ -472,9 +471,12 @@ EOF
   # v1.3 hotfix (quick-task 260524-lpu): default-scope created rules to the
   # current install's agent name so the rule actually evaluates against the
   # meter completions we ship (which all carry --agent "${REVENIUM_AGENT_NAME}").
-  # Pairs with --group-by AGENT above: filter narrows to agent=Hermes events,
-  # group-by AGENT puts all matching spend in one self-contained bucket keyed
-  # on the agent name (no dependency on org/subscription resolution).
+  # The filter alone narrows the rule to agent=Hermes events, so all matching
+  # spend lands in one bucket keyed on the agent name (no dependency on
+  # org/subscription resolution). No --group-by: the API refuses any grouping
+  # on a BLOCK rule with HTTP 400, and CLI 1.10.0 made the flag optional for
+  # that reason (revenium-cli#19). Rules created before that carry groupBy
+  # AGENT, which with this filter covers the same spend.
   # ORGANIZATION grouping was the original default but produced currentValue: 0
   # on tenants whose orgs have no subscriptions (events fall through to the
   # auto-discovery UNCLASSIFIED subscription). Operator can override the
@@ -508,6 +510,14 @@ EOF
     local truncated_err
     # T-18-LOG-INJECT convention: cap at 200 chars before embedding in error().
     truncated_err="$(printf '%s%s' "${rule_json}" "${rule_stderr}" | head -c 200)"
+    # A CLI older than 1.10.0 refuses to run without --group-by, and the API
+    # refuses the rule if we send it, so the only fix is a newer CLI. Say so
+    # instead of leaving the operator to decode a cobra flag error.
+    if printf '%s%s' "${rule_json}" "${rule_stderr}" | grep -q 'required flag.*group-by'; then
+      error "rule creation needs revenium CLI 1.10.0 or newer (this CLI requires --group-by, which the API rejects on a blocking rule). Upgrade with: brew upgrade revenium"
+      RULE_ID=""
+      return
+    fi
     error "rule creation failed (exit ${RULE_EXIT}): ${truncated_err}"
     RULE_ID=""
     return
@@ -832,7 +842,9 @@ for rule in rules:
         rule_period = (rule.get('windowType') or rule.get('period') or '').upper()
         if rule_period != desired_period:
             continue
-        # Compare groupBy
+        # Ungrouped (what create_rule makes now) and AGENT-grouped (what it
+        # made before the API refused grouping on BLOCK rules) cover the same
+        # filtered spend, so either one is the rule a re-run would duplicate.
         rule_group_by = str(rule.get('groupBy') or 'AGENT').upper()
         if rule_group_by != desired_group_by:
             continue

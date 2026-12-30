@@ -34,7 +34,7 @@ The installers below (`install.sh`, `install-cron.sh`, `install-hooks.sh`, `inst
 
 ## Default rule filter scope
 
-By default `setup-guardrails.sh` uses `--group-by AGENT --filter AGENT:IS:Hermes`. The reporter sends `--agent "Hermes"`, so the rule counts matching spend even if events fall under the `UNCLASSIFIED` subscription. An `ORGANIZATION` rule can show `currentValue: 0` when a team's organizations have no subscriptions. Set `REVENIUM_AGENT_NAME` consistently for setup and reporting to override the `Hermes` default in `scripts/common.sh`.
+By default `setup-guardrails.sh` creates an ungrouped rule with `--filter AGENT:IS:Hermes`. It needs revenium CLI 1.10.0 or newer: the API rejects any grouping on a blocking rule, and older CLIs require `--group-by`. A rule created before that change with `--group-by AGENT` covers the same spend, and setup reuses it. The reporter sends `--agent "Hermes"`, so the rule counts matching spend even if events fall under the `UNCLASSIFIED` subscription. An `ORGANIZATION` rule can show `currentValue: 0` when a team's organizations have no subscriptions. Set `REVENIUM_AGENT_NAME` consistently for setup and reporting to override the `Hermes` default in `scripts/common.sh`.
 
 To scope a rule to a specific model or provider, override the default filter with `--filter dim:op:val` (repeatable) or `--filters-json '<json>'` (single expression, mutually exclusive with `--filter`):
 
