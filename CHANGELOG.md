@@ -9,6 +9,14 @@ this repository.
 
 ## [Unreleased]
 
+### Fixed
+
+- Budget setup can create a blocking rule again. The API now rejects any grouping on a
+  blocking rule, and setup always sent `--group-by AGENT`, so every create failed with HTTP
+  400. Setup now sends no grouping, which needs revenium CLI 1.10.0 or newer; an older CLI
+  gets a message that says to upgrade. An existing rule grouped by `AGENT` covers the same
+  spend and is still reused.
+
 ### Changed
 
 - `references/bootstrap.sh` no longer downloads anything. It runs the installer that shipped

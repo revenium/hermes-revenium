@@ -76,7 +76,9 @@ Then verify:
 
 If the rule shows `currentValue: 0` and "Total evaluations 0," check `revenium-metering.log` for recent `Reported: session=...` lines and `revenium-hermes.ledger` for corresponding entries. A successful report does not prove the rule matched the transaction.
 
-An older rule with `--group-by ORGANIZATION` and no explicit `--filter` may miss events under the `UNCLASSIFIED` subscription. The default `--group-by AGENT --filter AGENT:IS:Hermes` avoids that dependency. For a named profile, compare its actual agent name with the rule filter.
+An older rule with `--group-by ORGANIZATION` and no explicit `--filter` may miss events under the `UNCLASSIFIED` subscription. The default `--filter AGENT:IS:Hermes` avoids that dependency.
+
+If setup stops with "rule creation needs revenium CLI 1.10.0 or newer", run `brew upgrade revenium` and rerun setup. The API rejects any grouping on a blocking rule, and CLIs before 1.10.0 refuse to create a rule without one. For a named profile, compare its actual agent name with the rule filter.
 
 Record the existing limits, period and filters before replacing rules. Use interactive setup for a configured profile. Recreate attempts to delete **all** its configured rule IDs. Cancel if you cannot replace them all. Noninteractive setup refuses duplicate `ruleIds`, so deleting only the server rule and rerunning noninteractive setup can leave you without coverage.
 

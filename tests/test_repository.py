@@ -14873,8 +14873,9 @@ exit 0
                           f'--window-type MONTHLY missing from create argv: {create_argv!r}')
             self.assertIn('--action BLOCK', create_argv,
                           f'--action BLOCK missing from create argv: {create_argv!r}')
-            self.assertIn('--group-by AGENT', create_argv,
-                          f'--group-by AGENT missing from create argv: {create_argv!r}')
+            # revenium-cli#19: the API refuses any grouping on a BLOCK rule.
+            self.assertNotIn('--group-by', create_argv,
+                             f'--group-by must not be sent on a blocking create: {create_argv!r}')
             self.assertIn('--warn-threshold 40', create_argv,
                           f'--warn-threshold 40 (80% of 50) missing from create argv: {create_argv!r}')
             self.assertIn('--hard-limit 50', create_argv,
